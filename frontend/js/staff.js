@@ -2102,12 +2102,25 @@ window.switchStaffBookingScope = function(scope) {
 };
 
 function showStaffDSAlert(message, isSuccess) {
-    const alertBox = document.getElementById('staff-datsan-alert');
-    if (!alertBox) return;
-    alertBox.textContent = message; 
-    alertBox.className = 'modal-alert ' + (isSuccess ? 'success' : 'error');
-    alertBox.style.display = 'block'; 
-    setTimeout(() => alertBox.style.display = 'none', 3000);
+    let toast = document.getElementById('dn-floating-toast');
+    if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'dn-floating-toast';
+        toast.style.cssText = 'position: fixed; top: 20px; right: 24px; z-index: 99999; padding: 12px 20px; border-radius: 10px; font-weight: 700; font-size: 0.9rem; box-shadow: 0 8px 24px rgba(15,23,42,0.16); transition: all 0.25s ease; display: flex; align-items: center; gap: 8px; max-width: 420px;';
+        document.body.appendChild(toast);
+    }
+    toast.style.background = isSuccess ? '#ecfdf5' : '#fef2f2';
+    toast.style.color = isSuccess ? '#047857' : '#b91c1c';
+    toast.style.border = isSuccess ? '1px solid #6ee7b7' : '1px solid #fca5a5';
+    toast.innerHTML = `<i class="fa-solid ${isSuccess ? 'fa-circle-check' : 'fa-circle-xmark'}"></i> <span>${message}</span>`;
+    toast.style.opacity = '1';
+    toast.style.transform = 'translateY(0)';
+
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(-10px)';
+    }, 2800);
 }
 
 function handleStaffDSSearch(val) { staffDSSearch = val.toLowerCase().trim(); staffDSPage = 1; applyStaffDSFiltersAndRender(); }
@@ -2753,13 +2766,24 @@ window.openConfirmStatusActionStaff = function(trangThai) {
             </p>
             <div style="display: flex; gap: 10px; justify-content: center;">
                 <button type="button" class="btn-outline" style="flex: 1; padding: 10px;" onclick="document.getElementById('staff-final-status-confirm-modal').style.display='none'">Hủy bỏ</button>
-                <button type="button" class="btn-primary" style="flex: 1.2; padding: 10px; background: ${isComplete ? '#10b981' : '#ea580c'}; border-color: ${isComplete ? '#10b981' : '#ea580c'};" onclick="document.getElementById('staff-final-status-confirm-modal').style.display='none'; executeStaffCapNhatDatSan('${trangThai}');">
+                <button type="button" class="btn-primary" style="flex: 1.2; padding: 10px; background: ${isComplete ? '#10b981' : '#ea580c'}; border-color: ${isComplete ? '#10b981' : '#ea580c'};" onclick="confirmFinalStatusStaff('${trangThai}', this)">
                     Đồng ý xác nhận
                 </button>
             </div>
         </div>
     `;
     modal.style.display = 'flex';
+};
+
+window.confirmFinalStatusStaff = async function(trangThai, btnEl = null) {
+    const btn = btnEl || document.querySelector('#staff-final-status-confirm-modal .btn-primary');
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
+    }
+    await executeStaffCapNhatDatSan(trangThai);
+    const modal = document.getElementById('staff-final-status-confirm-modal');
+    if (modal) modal.style.display = 'none';
 };
 
 function closeStaffDSConfirmModal() { 
@@ -2963,7 +2987,15 @@ async function executeStaffCapNhatDatSan(trangThai, otp = null, customAlertBox =
         const data = await response.json();
         
         if (response.ok && data.success) {
+            // 1. Cập nhật ngay trên mảng local để dòng biến mất / đổi trạng thái tức thì
+            const idx = staffDatSanData.findIndex(b => String(b.ID) === String(pendingStaffDSId) || String(b.MaDatSan) === String(pendingStaffDSId));
+            if (idx > -1) {
+                staffDatSanData[idx].TrangThai = trangThai;
+            }
+            applyStaffDSFiltersAndRender();
             showStaffDSAlert('Đã cập nhật trạng thái thành công!', true);
+
+            // 2. Đồng bộ ngầm từ server
             loadStaffDanhSachDatSan();
             return true;
         } else {
@@ -5123,11 +5155,22 @@ window.executeAdminCancelInvoice = async function(maHoaDon, needOtp = false) {
         if (finalModal) finalModal.style.display = 'none';
 
         if (res.ok && data.success) {
-            document.getElementById('admin-cancel-invoice-modal').style.display = 'none';
-            showSystemModal('Thành công', data.message, 'success');
-            if (typeof loadDanhSachDatSanAdmin === 'function' && document.getElementById('datsan-table-body')) {
-                loadDanhSachDatSanAdmin();
+            // 1. Cập nhật ngay trên mảng local của Nhân viên
+            if (typeof staffDatSanData !== 'undefined' && Array.isArray(staffDatSanData)) {
+                staffDatSanData.forEach(item => {
+                    if (selectedIds.includes(String(item.MaDatSan || item.ID))) {
+                        item.TrangThai = 'DaHuy';
+                    }
+                });
+                if (typeof applyStaffDSFiltersAndRender === 'function' && document.getElementById('staff-datsan-table-body')) {
+                    applyStaffDSFiltersAndRender();
+                }
             }
+
+            document.getElementById('admin-cancel-invoice-modal').style.display = 'none';
+            showStaffDSAlert(data.message, true);
+
+            // 2. Đồng bộ ngầm lại từ server
             if (typeof loadStaffDanhSachDatSan === 'function' && document.getElementById('staff-datsan-table-body')) {
                 loadStaffDanhSachDatSan();
             }

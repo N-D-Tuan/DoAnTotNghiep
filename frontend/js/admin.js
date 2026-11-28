@@ -1733,7 +1733,13 @@ async function saveCumSan() {
         return showCumSanAlert('Vui lòng điền đầy đủ thông tin bắt buộc (bao gồm cả Vĩ độ và Kinh độ)!', false);
     }
 
-    if (gioMo >= gioDong) {
+    const toMins = (t, isEnd = false) => {
+        const [h, m] = String(t || '00:00').split(':').map(Number);
+        const mins = h * 60 + m;
+        return (isEnd && mins === 0) ? 1440 : mins;
+    };
+
+    if (toMins(gioMo, false) >= toMins(gioDong, true)) {
         return showCumSanAlert('Giờ đóng cửa phải sau giờ mở cửa!', false);
     }
 
@@ -2818,12 +2824,25 @@ async function renderQuanLyDatSan(defaultStatus = 'DaCoc', defaultDate = null) {
 }
 
 function showDSAlert(message, isSuccess) {
-    const alertBox = document.getElementById('datsan-alert');
-    if (!alertBox) return;
-    alertBox.textContent = message; 
-    alertBox.className = 'modal-alert ' + (isSuccess ? 'success' : 'error');
-    alertBox.style.display = 'block'; 
-    setTimeout(() => alertBox.style.display = 'none', 3000);
+    let toast = document.getElementById('dn-floating-toast');
+    if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'dn-floating-toast';
+        toast.style.cssText = 'position: fixed; top: 20px; right: 24px; z-index: 99999; padding: 12px 20px; border-radius: 10px; font-weight: 700; font-size: 0.9rem; box-shadow: 0 8px 24px rgba(15,23,42,0.16); transition: all 0.25s ease; display: flex; align-items: center; gap: 8px; max-width: 420px;';
+        document.body.appendChild(toast);
+    }
+    toast.style.background = isSuccess ? '#ecfdf5' : '#fef2f2';
+    toast.style.color = isSuccess ? '#047857' : '#b91c1c';
+    toast.style.border = isSuccess ? '1px solid #6ee7b7' : '1px solid #fca5a5';
+    toast.innerHTML = `<i class="fa-solid ${isSuccess ? 'fa-circle-check' : 'fa-circle-xmark'}"></i> <span>${message}</span>`;
+    toast.style.opacity = '1';
+    toast.style.transform = 'translateY(0)';
+
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(-10px)';
+    }, 2800);
 }
 
 function handleDSSearch(val) { currentDSSearch = val.toLowerCase().trim(); currentDSPage = 1; applyDSFiltersAndRender(); }
@@ -3508,7 +3527,7 @@ window.updateAdminIncidentPreview = function(donGiaGoc, maxDiscount) {
     preview.innerHTML = `Giá ca sau giảm: <span style="color:#0b5d3b;">${giaMoi.toLocaleString('vi-VN')}đ</span> (Đã giảm ${val.toLocaleString('vi-VN')}đ &bull; Thuế VAT 8% sẽ tự động tính lại trên giá mới)`;
 };
 
-window.confirmFinalStatusAdmin = function(trangThai, maxDiscount) {
+window.confirmFinalStatusAdmin = async function(trangThai, maxDiscount, btnEl = null) {
     let giamGiaSuCo = 0;
     let lyDoSuCo = '';
 
@@ -3524,13 +3543,20 @@ window.confirmFinalStatusAdmin = function(trangThai, maxDiscount) {
         }
     }
 
+    // Hiện loading ngay trên nút thay vì tắt modal ngay
+    const btn = btnEl || document.querySelector('#ds-final-status-confirm-modal .btn-primary');
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
+    }
+
+    const ok = await executeCapNhatDatSan(trangThai, null, null, giamGiaSuCo, lyDoSuCo);
     document.getElementById('ds-final-status-confirm-modal').style.display = 'none';
-    executeCapNhatDatSan(trangThai, null, null, giamGiaSuCo, lyDoSuCo);
 };
 
 async function executeCapNhatDatSan(trangThai, otp = null, customAlertBox = null, giamGiaSuCo = 0, lyDoSuCo = '') {
     if (!pendingDSId) return false;
-    closeDSConfirmModal(); 
+    closeDSConfirmModal();
 
     try {
         const payload = { trang_thai: trangThai };
@@ -3546,9 +3572,20 @@ async function executeCapNhatDatSan(trangThai, otp = null, customAlertBox = null
             body: JSON.stringify(payload)
         });
         const data = await response.json();
-        
+
         if (response.ok && data.success) {
+            // 1. Cập nhật ngay trong mảng local để dòng biến mất / đổi trạng thái tức thì (0ms)
+            const idx = allDatSanData.findIndex(b => String(b.ID) === String(pendingDSId) || String(b.MaDatSan) === String(pendingDSId));
+            if (idx > -1) {
+                allDatSanData[idx].TrangThai = trangThai;
+                if (giamGiaSuCo > 0) {
+                    allDatSanData[idx].TongTien = Math.max(Number(allDatSanData[idx].TienCoc || 0), Number(allDatSanData[idx].TongTien || 0) - giamGiaSuCo);
+                }
+            }
+            applyDSFiltersAndRender();
             showDSAlert('Đã cập nhật trạng thái thành công!', true);
+
+            // 2. Đồng bộ ngầm lại từ server (không gây đứng màn hình)
             loadDanhSachDatSanAdmin();
             return true;
         } else {
@@ -7452,12 +7489,16 @@ let tempShiftConfigs = [];
 let clusterOpenTime = '06:00';
 let clusterCloseTime = '22:00';
 
+function shiftTimeToMins(timeStr, isEnd = false) {
+    const [h, m] = String(timeStr || '00:00').substring(0, 5).split(':').map(Number);
+    const mins = h * 60 + m;
+    return (isEnd && mins === 0) ? 1440 : mins;
+}
+
 // Tạo danh sách các mốc giờ (cách nhau 30 phút) nằm giữa Giờ mở cửa và Giờ đóng cửa
 function getAvailableTimeOptions(selectedVal = '') {
-    const [openH, openM] = clusterOpenTime.split(':').map(Number);
-    const [closeH, closeM] = clusterCloseTime.split(':').map(Number);
-    const startMins = openH * 60 + openM;
-    const endMins = closeH * 60 + closeM;
+    const startMins = shiftTimeToMins(clusterOpenTime, false);
+    const endMins = shiftTimeToMins(clusterCloseTime, true);
 
     let html = '';
     for (let m = startMins + 30; m <= endMins - 30; m += 30) {
@@ -7641,10 +7682,8 @@ window.handleHandoverTimeChange = function(idx, newTime) {
 
 // Chia đều khoảng giờ tự động khi Thêm hoặc Xóa ca để Quản lý tiện chỉnh
 function redistributeShiftTimes() {
-    const [openH, openM] = clusterOpenTime.split(':').map(Number);
-    const [closeH, closeM] = clusterCloseTime.split(':').map(Number);
-    const startMins = openH * 60 + openM;
-    const endMins = closeH * 60 + closeM;
+    const startMins = shiftTimeToMins(clusterOpenTime, false);
+    const endMins = shiftTimeToMins(clusterCloseTime, true);
     const count = tempShiftConfigs.length;
     const step = Math.floor((endMins - startMins) / count / 30) * 30;
 
@@ -7719,7 +7758,8 @@ async function submitCauHinhCa() {
         if (!s.TenCa || !String(s.TenCa).trim()) {
             return showCauHinhCaAlert(`Vui lòng nhập tên cho ca thứ ${i + 1}!`, false);
         }
-        if (s.GioBatDau >= s.GioKetThuc) {
+        const isLastShift = (i === tempShiftConfigs.length - 1);
+        if (shiftTimeToMins(s.GioBatDau, false) >= shiftTimeToMins(s.GioKetThuc, isLastShift)) {
             return showCauHinhCaAlert(`Ca "${s.TenCa}": Giờ giao ca/kết thúc (${s.GioKetThuc}) phải sau giờ bắt đầu (${s.GioBatDau})!`, false);
         }
         if (!s.SoLuongNhanVien || Number(s.SoLuongNhanVien) <= 0) {
@@ -8872,13 +8912,28 @@ window.executeAdminCancelInvoice = async function(maHoaDon, needOtp = false) {
         if (finalModal) finalModal.style.display = 'none';
 
         if (res.ok && data.success) {
+            // 1. Cập nhật ngay trên mảng local để giao diện phản hồi tức thì (0ms)
+            if (typeof allDatSanData !== 'undefined' && Array.isArray(allDatSanData)) {
+                allDatSanData.forEach(item => {
+                    if (selectedIds.includes(String(item.MaDatSan || item.ID))) {
+                        item.TrangThai = 'DaHuy';
+                    }
+                });
+                if (typeof applyDSFiltersAndRender === 'function' && document.getElementById('datsan-table-body')) {
+                    applyDSFiltersAndRender();
+                }
+            }
+
             document.getElementById('admin-cancel-invoice-modal').style.display = 'none';
-            showSystemModal('Thành công', data.message, 'success');
+            if (typeof showDSAlert === 'function') {
+                showDSAlert(data.message, true);
+            } else {
+                showSystemModal('Thành công', data.message, 'success');
+            }
+
+            // 2. Đồng bộ ngầm lại từ server
             if (typeof loadDanhSachDatSanAdmin === 'function' && document.getElementById('datsan-table-body')) {
                 loadDanhSachDatSanAdmin();
-            }
-            if (typeof loadStaffDanhSachDatSan === 'function' && document.getElementById('staff-datsan-table-body')) {
-                loadStaffDanhSachDatSan();
             }
         } else {
             const alertBox = document.getElementById('admin-inv-cancel-alert');
@@ -9918,7 +9973,7 @@ function renderAdminRescheduleSlotsGrid() {
         const end = kg.GioKetThuc.substring(0, 5);
         const priceObj = validPrices.find(p => String(p.MaKhungGio || p.ID_KhungGio) === maKG);
 
-        if (!priceObj || Number(priceObj.SoTien) <= 0 || start < moCua || end > dongCua) {
+        if (!priceObj || Number(priceObj.SoTien) <= 0 || !isTimeSlotWithinOperatingHours(start, end, moCua, dongCua)) {
             return;
         }
 

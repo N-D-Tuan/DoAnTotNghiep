@@ -634,9 +634,6 @@ class DatSanController extends Controller
 
     public function layDanhSachAdmin(Request $request)
     {
-        // Tự động gộp các hóa đơn giải đấu bị tách lẻ thành 1 hóa đơn duy nhất
-        self::gopHoaDonGiaiDauBiTach();
-
         $userDangNhap = auth()->user();
 
         $query = DatSan::with(['nguoiDung', 'nhanVienXuLy', 'sanBong.cumSan', 'khungGio', 'giaiDau', 'chiTietHoaDon', 'hoaDonDatSan.khuyenMai']);
