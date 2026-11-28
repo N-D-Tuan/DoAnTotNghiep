@@ -3543,15 +3543,19 @@ window.confirmFinalStatusAdmin = async function(trangThai, maxDiscount, btnEl = 
         }
     }
 
-    // Hiện loading ngay trên nút thay vì tắt modal ngay
     const btn = btnEl || document.querySelector('#ds-final-status-confirm-modal .btn-primary');
     if (btn) {
         btn.disabled = true;
         btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
     }
+    setModalCancelDisabled('ds-final-status-confirm-modal', true);
 
-    const ok = await executeCapNhatDatSan(trangThai, null, null, giamGiaSuCo, lyDoSuCo);
-    document.getElementById('ds-final-status-confirm-modal').style.display = 'none';
+    try {
+        await executeCapNhatDatSan(trangThai, null, null, giamGiaSuCo, lyDoSuCo);
+    } finally {
+        setModalCancelDisabled('ds-final-status-confirm-modal', false);
+        document.getElementById('ds-final-status-confirm-modal').style.display = 'none';
+    }
 };
 
 async function executeCapNhatDatSan(trangThai, otp = null, customAlertBox = null, giamGiaSuCo = 0, lyDoSuCo = '') {
@@ -3700,13 +3704,40 @@ async function confirmMemberCancelAdmin() {
     const btn = document.getElementById('btn-admin-confirm-member-cancel');
     btn.disabled = true;
     btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
+    setModalCancelDisabled('admin-cancel-modal', true);
 
     const ok = await executeCapNhatDatSan('DaHuy', null, alertBox);
+    setModalCancelDisabled('admin-cancel-modal', false);
     if (ok) {
         closeAdminCancelConfirmModal();
     } else {
         btn.disabled = false;
         btn.innerHTML = 'Hủy & Hoàn tiền';
+    }
+}
+
+async function confirmGuestCancelAdmin() {
+    const otp = document.getElementById('admin-guest-cancel-otp')?.value.trim();
+    const alertBox = document.getElementById('admin-guest-cancel-alert');
+    if (!otp || otp.length !== 6) {
+        alertBox.textContent = 'Vui lòng nhập đủ 6 chữ số OTP!';
+        alertBox.className = 'modal-alert error';
+        alertBox.style.display = 'block';
+        return;
+    }
+
+    const btn = document.getElementById('btn-admin-confirm-guest-cancel');
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
+    setModalCancelDisabled('admin-cancel-modal', true);
+
+    const ok = await executeCapNhatDatSan('DaHuy', otp, alertBox);
+    setModalCancelDisabled('admin-cancel-modal', false);
+    if (ok) {
+        closeAdminCancelConfirmModal();
+    } else {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-check"></i> Xác nhận Hủy & Hoàn cọc';
     }
 }
 
@@ -3738,29 +3769,6 @@ async function sendGuestCancelOtpAdmin(id) {
     } finally {
         btn.disabled = false;
         btn.innerHTML = '<i class="fa-solid fa-rotate-right"></i> Gửi lại OTP';
-    }
-}
-
-async function confirmGuestCancelAdmin() {
-    const otp = document.getElementById('admin-guest-cancel-otp')?.value.trim();
-    const alertBox = document.getElementById('admin-guest-cancel-alert');
-    if (!otp || otp.length !== 6) {
-        alertBox.textContent = 'Vui lòng nhập đủ 6 chữ số OTP!';
-        alertBox.className = 'modal-alert error';
-        alertBox.style.display = 'block';
-        return;
-    }
-
-    const btn = document.getElementById('btn-admin-confirm-guest-cancel');
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
-
-    const ok = await executeCapNhatDatSan('DaHuy', otp, alertBox);
-    if (ok) {
-        closeAdminCancelConfirmModal();
-    } else {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="fa-solid fa-check"></i> Xác nhận Hủy & Hoàn cọc';
     }
 }
 
@@ -8950,6 +8958,7 @@ window.executeAdminCancelInvoice = async function(maHoaDon, needOtp = false) {
         if (finalModal) finalModal.style.display = 'none';
         showSystemModal('Lỗi', 'Mất kết nối máy chủ!', 'error');
     } finally {
+        setModalCancelDisabled('admin-final-confirm-inv-cancel-modal', false);
         if (btn) {
             btn.disabled = false;
             btn.innerHTML = '<i class="fa-solid fa-check"></i> Chắc chắn hủy';
@@ -10278,6 +10287,7 @@ window.executeAdminReschedule = async function() {
         document.getElementById('admin-reschedule-confirm-modal').style.display = 'none';
         showSystemModal('Lỗi', 'Mất kết nối máy chủ!', 'error');
     } finally {
+        setModalCancelDisabled('admin-reschedule-confirm-modal', false);
         if (btn) {
             btn.disabled = false;
             btn.innerHTML = 'Đồng ý dời lịch';
@@ -12175,3 +12185,19 @@ window.submitCompensationVoucher = async function(maKhach, maDatSan, notifId) {
         btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Tạo & Gửi tặng khách';
     }
 };
+
+function setModalCancelDisabled(modalId, isDisabled) {
+    const modal = document.getElementById(modalId);
+    if (!modal) return;
+
+    modal.querySelectorAll('.btn-outline, button[onclick*="close"], button[onclick*="display=\'none\'"]').forEach(btn => {
+        btn.disabled = isDisabled;
+        btn.style.opacity = isDisabled ? '0.5' : '';
+        btn.style.cursor = isDisabled ? 'not-allowed' : 'pointer';
+    });
+
+    modal.querySelectorAll('i.fa-xmark').forEach(icon => {
+        icon.style.pointerEvents = isDisabled ? 'none' : '';
+        icon.style.opacity = isDisabled ? '0.4' : '';
+    });
+}
