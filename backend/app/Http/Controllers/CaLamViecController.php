@@ -140,6 +140,12 @@ class CaLamViecController extends Controller
             $moCua = substr($cumSan->GioMoCua, 0, 5);
             $dongCua = substr($cumSan->GioDongCua, 0, 5);
 
+            $toMins = function (string $timeStr, bool $isEnd = false): int {
+                [$h, $m] = array_map('intval', explode(':', substr($timeStr, 0, 5)));
+                $mins = $h * 60 + $m;
+                return ($isEnd && $mins === 0) ? 1440 : $mins;
+            };
+
             for ($i = 0; $i < count($shifts); $i++) {
                 $s = $shifts[$i];
                 $tenCa = trim($s['TenCa'] ?? '');
@@ -156,7 +162,8 @@ class CaLamViecController extends Controller
                     ], 422);
                 }
 
-                if ($batDau >= $ketThuc) {
+                $isLastShift = ($i === count($shifts) - 1);
+                if ($toMins($batDau, false) >= $toMins($ketThuc, $isLastShift)) {
                     return response()->json([
                         'success' => false,
                         'message' => "Ca \"{$tenCa}\": Giờ kết thúc ({$ketThuc}) phải lớn hơn giờ bắt đầu ({$batDau})!"
