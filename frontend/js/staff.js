@@ -2781,9 +2781,15 @@ window.confirmFinalStatusStaff = async function(trangThai, btnEl = null) {
         btn.disabled = true;
         btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
     }
-    await executeStaffCapNhatDatSan(trangThai);
-    const modal = document.getElementById('staff-final-status-confirm-modal');
-    if (modal) modal.style.display = 'none';
+    setModalCancelDisabled('staff-final-status-confirm-modal', true);
+
+    try {
+        await executeStaffCapNhatDatSan(trangThai);
+    } finally {
+        setModalCancelDisabled('staff-final-status-confirm-modal', false);
+        const modal = document.getElementById('staff-final-status-confirm-modal');
+        if (modal) modal.style.display = 'none';
+    }
 };
 
 function closeStaffDSConfirmModal() { 
@@ -2961,13 +2967,40 @@ async function confirmMemberCancelStaff() {
     const btn = document.getElementById('btn-staff-confirm-member-cancel');
     btn.disabled = true;
     btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
+    setModalCancelDisabled('staff-cancel-modal', true);
 
     const ok = await executeStaffCapNhatDatSan('DaHuy', null, alertBox);
+    setModalCancelDisabled('staff-cancel-modal', false);
     if (ok) {
         closeStaffCancelConfirmModal();
     } else {
         btn.disabled = false;
         btn.innerHTML = 'Hủy & Hoàn tiền';
+    }
+}
+
+async function confirmGuestCancelStaff() {
+    const otp = document.getElementById('staff-guest-cancel-otp')?.value.trim();
+    const alertBox = document.getElementById('staff-guest-cancel-alert');
+    if (!otp || otp.length !== 6) {
+        alertBox.textContent = 'Vui lòng nhập đủ 6 chữ số OTP!';
+        alertBox.className = 'modal-alert error';
+        alertBox.style.display = 'block';
+        return;
+    }
+
+    const btn = document.getElementById('btn-staff-confirm-guest-cancel');
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
+    setModalCancelDisabled('staff-cancel-modal', true);
+
+    const ok = await executeStaffCapNhatDatSan('DaHuy', otp, alertBox);
+    setModalCancelDisabled('staff-cancel-modal', false);
+    if (ok) {
+        closeStaffCancelConfirmModal();
+    } else {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-check"></i> Xác nhận Hủy & Hoàn cọc';
     }
 }
 
@@ -3042,29 +3075,6 @@ async function sendGuestCancelOtpStaff(id) {
     } finally {
         btn.disabled = false;
         btn.innerHTML = '<i class="fa-solid fa-rotate-right"></i> Gửi lại OTP';
-    }
-}
-
-async function confirmGuestCancelStaff() {
-    const otp = document.getElementById('staff-guest-cancel-otp')?.value.trim();
-    const alertBox = document.getElementById('staff-guest-cancel-alert');
-    if (!otp || otp.length !== 6) {
-        alertBox.textContent = 'Vui lòng nhập đủ 6 chữ số OTP!';
-        alertBox.className = 'modal-alert error';
-        alertBox.style.display = 'block';
-        return;
-    }
-
-    const btn = document.getElementById('btn-staff-confirm-guest-cancel');
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
-
-    const ok = await executeStaffCapNhatDatSan('DaHuy', otp, alertBox);
-    if (ok) {
-        closeStaffCancelConfirmModal();
-    } else {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="fa-solid fa-check"></i> Xác nhận Hủy & Hoàn cọc';
     }
 }
 
@@ -6358,3 +6368,19 @@ window.openTournamentTimelineDetailModal = function(maGiaiDau) {
 
     modal.style.display = 'flex';
 };
+
+function setModalCancelDisabled(modalId, isDisabled) {
+    const modal = document.getElementById(modalId);
+    if (!modal) return;
+
+    modal.querySelectorAll('.btn-outline, button[onclick*="close"], button[onclick*="display=\'none\'"]').forEach(btn => {
+        btn.disabled = isDisabled;
+        btn.style.opacity = isDisabled ? '0.5' : '';
+        btn.style.cursor = isDisabled ? 'not-allowed' : 'pointer';
+    });
+
+    modal.querySelectorAll('i.fa-xmark').forEach(icon => {
+        icon.style.pointerEvents = isDisabled ? 'none' : '';
+        icon.style.opacity = isDisabled ? '0.4' : '';
+    });
+}

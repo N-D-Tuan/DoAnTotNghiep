@@ -517,7 +517,7 @@ class DatSanController extends Controller
     {
         $user = NguoiDung::find(Auth::id() ?? $request->user()->MaNguoiDung);
 
-        $datSan = DatSan::with(['khungGio', 'sanBong', 'chiTietHoaDon'])
+        $datSan = DatSan::with(['khungGio', 'sanBong.cumSan', 'chiTietHoaDon'])
                         ->where('MaDatSan', $id)
                         ->where('MaNguoiDung', $user->MaNguoiDung)
                         ->first();
@@ -558,6 +558,53 @@ class DatSanController extends Controller
 
             DB::commit();
 
+            if ($user->Email) {
+                $emailNhan  = $user->Email;
+                $tenKhach   = $user->HoTen;
+                $maVe       = 'PT-' . $datSan->MaDatSan;
+                $tenSan     = $datSan->sanBong ? $datSan->sanBong->TenSan : 'Sân bóng';
+                $tenCumSan  = ($datSan->sanBong && $datSan->sanBong->cumSan) ? $datSan->sanBong->cumSan->TenCumSan : 'DN Football';
+                $ngayDa     = Carbon::parse($datSan->NgayDa)->format('d/m/Y');
+                $gioDa      = $datSan->khungGio ? substr($datSan->khungGio->GioBatDau, 0, 5) . ' - ' . substr($datSan->khungGio->GioKetThuc, 0, 5) : '';
+                $tienHoanStr = number_format($tienHoan, 0, ',', '.') . 'đ';
+                $soDuSauStr  = number_format($soDuSau, 0, ',', '.') . 'đ';
+                $thoiGianHuy = now()->format('H:i - d/m/Y');
+                $hdLine      = $maHoaDon ? "<li><strong>Thuộc hóa đơn:</strong> #{$maHoaDon}</li>" : "";
+
+                dispatch(function () use ($emailNhan, $tenKhach, $maVe, $tenSan, $tenCumSan, $ngayDa, $gioDa, $tienHoanStr, $soDuSauStr, $thoiGianHuy, $hdLine) {
+                    try {
+                        $html = "
+                            <div style='font-family:Arial,sans-serif; max-width:620px; margin:0 auto; color:#0f172a; line-height:1.6; border:1px solid #cbd5e1; border-radius:10px; overflow:hidden;'>
+                                <div style='background:#0b5d3b; color:#fff; padding:18px 22px;'>
+                                    <h2 style='margin:0; font-size:18px;'>XÁC NHẬN HỦY SÂN & HOÀN CỌC (#{$maVe})</h2>
+                                </div>
+                                <div style='padding:20px 22px; background:#fff;'>
+                                    <p style='margin-top:0;'>Xin chào <strong>{$tenKhach}</strong>,</p>
+                                    <p>Hệ thống <strong>DN Football</strong> xác nhận bạn đã hủy lịch đặt sân thành công với thông tin chi tiết như sau:</p>
+                                    <ul style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px 18px 14px 32px;'>
+                                        <li><strong>Mã vé:</strong> #{$maVe}</li>
+                                        {$hdLine}
+                                        <li><strong>Sân bóng:</strong> {$tenSan} ({$tenCumSan})</li>
+                                        <li><strong>Thời gian đá:</strong> {$gioDa} ngày {$ngayDa}</li>
+                                        <li><strong>Thời gian hủy:</strong> {$thoiGianHuy}</li>
+                                    </ul>
+                                    <div style='background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; padding:12px 16px; margin-top:14px;'>
+                                        <div><strong>Tiền cọc hoàn lại:</strong> <span style='color:#047857; font-weight:800; font-size:16px;'>+{$tienHoanStr}</span> (Đã cộng vào Ví điện tử DN Football)</div>
+                                        <div style='margin-top:4px;'><strong>Số dư ví hiện tại:</strong> <strong style='color:#0f172a;'>{$soDuSauStr}</strong></div>
+                                    </div>
+                                    <p style='margin-top:16px; margin-bottom:0; color:#475569; font-size:13.5px;'>Cảm ơn bạn đã sử dụng dịch vụ của <strong>DN Football</strong>!</p>
+                                </div>
+                            </div>
+                        ";
+                        Mail::html($html, function ($message) use ($emailNhan, $maVe) {
+                            $message->to($emailNhan)->subject("Xác nhận hủy vé đặt sân #{$maVe} & Hoàn cọc - DN Football");
+                        });
+                    } catch (\Exception $e) {
+                        \Illuminate\Support\Facades\Log::error('Lỗi gửi mail huySanPhongTrao: ' . $e->getMessage());
+                    }
+                })->afterResponse();
+            }
+
             broadcast(new \App\Events\AdminDataUpdated())->toOthers();
             broadcast(new \App\Events\SystemDataUpdated())->toOthers();
 
@@ -575,7 +622,7 @@ class DatSanController extends Controller
         $giaiDau = GiaiDau::where('MaGiaiDau', $idGiaiDau)->where('MaNguoiDung', $user->MaNguoiDung)->first();
         if (!$giaiDau) return response()->json(['success' => false, 'message' => 'Không tìm thấy giải đấu!']);
 
-        $danhSachDat = DatSan::with(['khungGio', 'chiTietHoaDon'])
+        $danhSachDat = DatSan::with(['khungGio', 'sanBong.cumSan', 'chiTietHoaDon'])
                              ->where('MaGiaiDau', $idGiaiDau)
                              ->where('TrangThai', 'DaCoc')
                              ->get();
@@ -621,6 +668,59 @@ class DatSanController extends Controller
             ]);
 
             DB::commit();
+
+            if ($user->Email) {
+                $emailNhan    = $user->Email;
+                $tenKhach     = $user->HoTen;
+                $maGiai       = $giaiDau->MaGiaiDau;
+                $tenGiai      = $giaiDau->TenGiaiDau;
+                $soTranHuy    = $danhSachDat->count();
+                $tongHoanStr  = number_format($tongTienHoan, 0, ',', '.') . 'đ';
+                $soDuSauStr   = number_format($soDuSau, 0, ',', '.') . 'đ';
+                $thoiGianHuy  = now()->format('H:i - d/m/Y');
+                $dsMaHDStr    = $maHoaDonIds->isNotEmpty() ? ('#' . implode(', #', $maHoaDonIds->toArray())) : '';
+
+                $dsTranHtml = '';
+                foreach ($danhSachDat as $dsItem) {
+                    $tenSanItem = $dsItem->sanBong ? $dsItem->sanBong->TenSan : 'Sân bóng';
+                    $cumSanItem = ($dsItem->sanBong && $dsItem->sanBong->cumSan) ? $dsItem->sanBong->cumSan->TenCumSan : '';
+                    $ngayItem   = Carbon::parse($dsItem->NgayDa)->format('d/m/Y');
+                    $gioItem    = $dsItem->khungGio ? substr($dsItem->khungGio->GioBatDau, 0, 5) . ' - ' . substr($dsItem->khungGio->GioKetThuc, 0, 5) : '';
+                    $cocItem    = number_format($dsItem->TienCoc, 0, ',', '.') . 'đ';
+                    $dsTranHtml .= "<li style='margin-bottom:4px;'><strong>{$tenSanItem}</strong> ({$cumSanItem}) — {$gioItem} ngày {$ngayItem} (Cọc: <strong>{$cocItem}</strong>)</li>";
+                }
+
+                dispatch(function () use ($emailNhan, $tenKhach, $maGiai, $tenGiai, $soTranHuy, $tongHoanStr, $soDuSauStr, $thoiGianHuy, $dsMaHDStr, $dsTranHtml) {
+                    try {
+                        $hdLine = $dsMaHDStr ? "<div><strong>Mã hóa đơn liên quan:</strong> {$dsMaHDStr}</div>" : "";
+                        $html = "
+                            <div style='font-family:Arial,sans-serif; max-width:640px; margin:0 auto; color:#0f172a; line-height:1.6; border:1px solid #cbd5e1; border-radius:10px; overflow:hidden;'>
+                                <div style='background:#0b5d3b; color:#fff; padding:18px 22px;'>
+                                    <h2 style='margin:0; font-size:18px;'>XÁC NHẬN HỦY GIẢI ĐẤU & HOÀN CỌC (#GD-{$maGiai})</h2>
+                                </div>
+                                <div style='padding:20px 22px; background:#fff;'>
+                                    <p style='margin-top:0;'>Xin chào <strong>{$tenKhach}</strong>,</p>
+                                    <p>Hệ thống <strong>DN Football</strong> xác nhận bạn đã hủy thành công giải đấu <strong>{$tenGiai} (#GD-{$maGiai})</strong> gồm <strong>{$soTranHuy} khung giờ</strong> vào lúc {$thoiGianHuy}:</p>
+                                    {$hdLine}
+                                    <ul style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px 18px 14px 32px; margin-top:10px;'>
+                                        {$dsTranHtml}
+                                    </ul>
+                                    <div style='background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; padding:12px 16px; margin-top:14px;'>
+                                        <div><strong>Tổng tiền cọc hoàn lại:</strong> <span style='color:#047857; font-weight:800; font-size:16px;'>+{$tongHoanStr}</span> (Đã cộng vào Ví điện tử DN Football)</div>
+                                        <div style='margin-top:4px;'><strong>Số dư ví hiện tại:</strong> <strong style='color:#0f172a;'>{$soDuSauStr}</strong></div>
+                                    </div>
+                                    <p style='margin-top:16px; margin-bottom:0; color:#475569; font-size:13.5px;'>Cảm ơn bạn đã sử dụng dịch vụ của <strong>DN Football</strong>!</p>
+                                </div>
+                            </div>
+                        ";
+                        Mail::html($html, function ($message) use ($emailNhan, $maGiai) {
+                            $message->to($emailNhan)->subject("Xác nhận hủy giải đấu #GD-{$maGiai} & Hoàn cọc - DN Football");
+                        });
+                    } catch (\Exception $e) {
+                        \Illuminate\Support\Facades\Log::error('Lỗi gửi mail huySanGiaiDau: ' . $e->getMessage());
+                    }
+                })->afterResponse();
+            }
 
             broadcast(new \App\Events\AdminDataUpdated())->toOthers();
             broadcast(new \App\Events\SystemDataUpdated())->toOthers();
@@ -2196,7 +2296,7 @@ class DatSanController extends Controller
             return response()->json(['success' => false, 'message' => 'Không tìm thấy hóa đơn đặt sân!']);
         }
 
-        $cacTranDaCoc = DatSan::with(['khungGio', 'sanBong'])
+        $cacTranDaCoc = DatSan::with(['khungGio', 'sanBong.cumSan'])
             ->whereHas('chiTietHoaDon', function ($q) use ($maHoaDon) {
                 $q->where('MaHoaDonDatSan', $maHoaDon);
             })
@@ -2250,6 +2350,53 @@ class DatSanController extends Controller
             ]);
 
             DB::commit();
+
+            if ($user->Email) {
+                $emailNhan   = $user->Email;
+                $tenKhach    = $user->HoTen;
+                $tongHoanStr = number_format($tongTienHoan, 0, ',', '.') . 'đ';
+                $soDuSauStr  = number_format($soDuSau, 0, ',', '.') . 'đ';
+                $thoiGianHuy = now()->format('H:i - d/m/Y');
+
+                $dsTranHtml = '';
+                foreach ($cacTranDaCoc as $dsItem) {
+                    $tenSanItem = $dsItem->sanBong ? $dsItem->sanBong->TenSan : 'Sân bóng';
+                    $cumSanItem = ($dsItem->sanBong && $dsItem->sanBong->cumSan) ? $dsItem->sanBong->cumSan->TenCumSan : '';
+                    $ngayItem   = Carbon::parse($dsItem->NgayDa)->format('d/m/Y');
+                    $gioItem    = $dsItem->khungGio ? substr($dsItem->khungGio->GioBatDau, 0, 5) . ' - ' . substr($dsItem->khungGio->GioKetThuc, 0, 5) : '';
+                    $cocItem    = number_format($dsItem->TienCoc, 0, ',', '.') . 'đ';
+                    $dsTranHtml .= "<li style='margin-bottom:4px;'><strong>Vé #PT-{$dsItem->MaDatSan}:</strong> {$tenSanItem} ({$cumSanItem}) — {$gioItem} ngày {$ngayItem} (Cọc: <strong>{$cocItem}</strong>)</li>";
+                }
+
+                dispatch(function () use ($emailNhan, $tenKhach, $maHoaDon, $soTranHuy, $tongHoanStr, $soDuSauStr, $thoiGianHuy, $dsTranHtml) {
+                    try {
+                        $html = "
+                            <div style='font-family:Arial,sans-serif; max-width:640px; margin:0 auto; color:#0f172a; line-height:1.6; border:1px solid #cbd5e1; border-radius:10px; overflow:hidden;'>
+                                <div style='background:#0b5d3b; color:#fff; padding:18px 22px;'>
+                                    <h2 style='margin:0; font-size:18px;'>XÁC NHẬN HỦY HÓA ĐƠN ĐẶT SÂN (#{$maHoaDon})</h2>
+                                </div>
+                                <div style='padding:20px 22px; background:#fff;'>
+                                    <p style='margin-top:0;'>Xin chào <strong>{$tenKhach}</strong>,</p>
+                                    <p>Hệ thống <strong>DN Football</strong> xác nhận bạn đã hủy toàn bộ <strong>{$soTranHuy} trận</strong> thuộc Hóa đơn <strong>#{$maHoaDon}</strong> vào lúc {$thoiGianHuy}:</p>
+                                    <ul style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px 18px 14px 32px;'>
+                                        {$dsTranHtml}
+                                    </ul>
+                                    <div style='background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; padding:12px 16px; margin-top:14px;'>
+                                        <div><strong>Tổng tiền cọc hoàn lại:</strong> <span style='color:#047857; font-weight:800; font-size:16px;'>+{$tongHoanStr}</span> (Đã cộng vào Ví điện tử DN Football)</div>
+                                        <div style='margin-top:4px;'><strong>Số dư ví hiện tại:</strong> <strong style='color:#0f172a;'>{$soDuSauStr}</strong></div>
+                                    </div>
+                                    <p style='margin-top:16px; margin-bottom:0; color:#475569; font-size:13.5px;'>Cảm ơn bạn đã sử dụng dịch vụ của <strong>DN Football</strong>!</p>
+                                </div>
+                            </div>
+                        ";
+                        Mail::html($html, function ($message) use ($emailNhan, $maHoaDon) {
+                            $message->to($emailNhan)->subject("Xác nhận hủy Hóa đơn đặt sân #{$maHoaDon} & Hoàn cọc - DN Football");
+                        });
+                    } catch (\Exception $e) {
+                        \Illuminate\Support\Facades\Log::error('Lỗi gửi mail huyHoaDonKhachHang: ' . $e->getMessage());
+                    }
+                })->afterResponse();
+            }
 
             broadcast(new \App\Events\AdminDataUpdated())->toOthers();
             broadcast(new \App\Events\SystemDataUpdated())->toOthers();
@@ -2485,12 +2632,19 @@ class DatSanController extends Controller
 
             DB::commit();
 
-            // GỬI 1 EMAIL XÁC NHẬN HỦY & HOÀN CỌC DUY NHẤT CHO KHÁCH VÃNG LAI / ĐẶT SÂN HỘ (CHẠY NGẦM)
-            if ($first->MaNguoiDung === null && $first->EmailNguoiDat) {
-                $tongCocStr = number_format($tongTienHoan, 0, ',', '.') . 'đ';
+            // GỬI 1 EMAIL XÁC NHẬN HỦY & HOÀN CỌC CHO CẢ KHÁCH THÀNH VIÊN VÀ KHÁCH VÃNG LAI (CHẠY NGẦM)
+            $laThanhVienHD = ($first->MaNguoiDung !== null);
+            $khachMailObj  = $laThanhVienHD ? NguoiDung::find($first->MaNguoiDung) : null;
+            $emailHuyHD    = $laThanhVienHD ? ($khachMailObj->Email ?? null) : $first->EmailNguoiDat;
+            $tenKhachHuyHD = $laThanhVienHD ? ($khachMailObj->HoTen ?? 'Quý khách') : ($first->TenNguoiDat ?: 'Quý khách');
+
+            if ($emailHuyHD) {
+                $tongCocStr  = number_format($tongTienHoan, 0, ',', '.') . 'đ';
+                $thoiGianHuy = now()->format('H:i - d/m/Y');
                 $danhSachTranHtml = '';
 
                 foreach ($cacTranCanHuy as $dsItem) {
+                    $maVeItem   = $dsItem->MaGiaiDau ? "GD-{$dsItem->MaGiaiDau}" : "PT-{$dsItem->MaDatSan}";
                     $tenSanItem = $dsItem->sanBong ? $dsItem->sanBong->TenSan : 'Sân bóng';
                     $cumSanItem = ($dsItem->sanBong && $dsItem->sanBong->cumSan) ? $dsItem->sanBong->cumSan->TenCumSan : '';
                     $ngayDaItem = date('d/m/Y', strtotime($dsItem->NgayDa));
@@ -2499,7 +2653,7 @@ class DatSanController extends Controller
 
                     $danhSachTranHtml .= "
                         <li style='margin-bottom: 4px;'>
-                            <strong>Vé #PT-{$dsItem->MaDatSan}:</strong> {$tenSanItem} ({$cumSanItem}) — {$gioDaItem} ngày {$ngayDaItem} (Cọc: <strong>{$cocItem}</strong>)
+                            <strong>Vé #{$maVeItem}:</strong> {$tenSanItem} ({$cumSanItem}) — {$gioDaItem} ngày {$ngayDaItem} (Cọc: <strong>{$cocItem}</strong>)
                         </li>
                     ";
                 }
@@ -2509,21 +2663,33 @@ class DatSanController extends Controller
                     : "Xác nhận hủy {$soTranHuy} trận trong Hóa đơn đặt sân #{$maHoaDon} thành công";
 
                 $moTaMail = $laHuyToanBo
-                    ? "Toàn bộ <strong>{$soTranHuy} trận</strong> trong hóa đơn đặt sân <strong>#{$maHoaDon}</strong> của bạn đã được hủy thành công theo yêu cầu:"
-                    : "<strong>{$soTranHuy} trận</strong> dưới đây trong hóa đơn đặt sân <strong>#{$maHoaDon}</strong> của bạn đã được hủy thành công theo yêu cầu (các trận còn lại trong hóa đơn vẫn giữ nguyên hiệu lực):";
+                    ? "Ban quản lý đã hỗ trợ hủy toàn bộ <strong>{$soTranHuy} trận</strong> trong hóa đơn đặt sân <strong>#{$maHoaDon}</strong> vào lúc {$thoiGianHuy}:"
+                    : "Ban quản lý đã hỗ trợ hủy <strong>{$soTranHuy} trận</strong> dưới đây trong hóa đơn đặt sân <strong>#{$maHoaDon}</strong> vào lúc {$thoiGianHuy} (các trận còn lại trong hóa đơn vẫn giữ nguyên hiệu lực):";
+
+                $thongTinHoanTienHtml = $laThanhVienHD
+                    ? "<div><strong>Tổng tiền cọc hoàn lại:</strong> <span style='color:#047857; font-weight:800; font-size:16px;'>+{$tongCocStr}</span> (Đã cộng vào Ví điện tử DN Football)</div>
+                    <div style='margin-top:4px;'><strong>Số dư ví hiện tại:</strong> <strong style='color:#0f172a;'>" . number_format((float) ($khachMailObj->SoDuVi ?? 0), 0, ',', '.') . "đ</strong></div>"
+                    : "<div><strong>Tổng tiền cọc hoàn lại:</strong> <span style='color:#047857; font-weight:800; font-size:16px;'>{$tongCocStr}</span> (Hoàn trả trực tiếp theo quy định)</div>";
 
                 $mailHuyHD = "
-                    <h2>{$tieuDeMail}</h2>
-                    <p>Chào <strong>{$first->TenNguoiDat}</strong>,</p>
-                    <p>{$moTaMail}</p>
-                    <ul>
-                        {$danhSachTranHtml}
-                    </ul>
-                    <p><strong>Tổng số tiền cọc hoàn lại:</strong> <span style='color:#10b981; font-weight:bold; font-size:16px;'>{$tongCocStr}</span></p>
-                    <p>Cảm ơn bạn đã sử dụng dịch vụ của DN Football!</p>
+                    <div style='font-family:Arial,sans-serif; max-width:640px; margin:0 auto; color:#0f172a; line-height:1.6; border:1px solid #cbd5e1; border-radius:10px; overflow:hidden;'>
+                        <div style='background:#0b5d3b; color:#fff; padding:18px 22px;'>
+                            <h2 style='margin:0; font-size:18px;'>{$tieuDeMail}</h2>
+                        </div>
+                        <div style='padding:20px 22px; background:#fff;'>
+                            <p style='margin-top:0;'>Chào <strong>{$tenKhachHuyHD}</strong>,</p>
+                            <p>{$moTaMail}</p>
+                            <ul style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px 18px 14px 32px;'>
+                                {$danhSachTranHtml}
+                            </ul>
+                            <div style='background:#ecfdf5; border:1px solid #a7f3d0; border-radius:8px; padding:12px 16px; margin-top:14px;'>
+                                {$thongTinHoanTienHtml}
+                            </div>
+                            <p style='margin-top:16px; margin-bottom:0; color:#475569; font-size:13.5px;'>Cảm ơn bạn đã sử dụng dịch vụ của <strong>DN Football</strong>!</p>
+                        </div>
+                    </div>
                 ";
 
-                $emailHuyHD = $first->EmailNguoiDat;
                 $subjHuyHD = $laHuyToanBo
                     ? "Xác nhận hủy Hóa đơn đặt sân #{$maHoaDon} - DN Football"
                     : "Xác nhận hủy {$soTranHuy} trận (HĐ #{$maHoaDon}) - DN Football";
@@ -2534,7 +2700,7 @@ class DatSanController extends Controller
                             $message->to($emailHuyHD)->subject($subjHuyHD);
                         });
                     } catch (\Exception $mailEx) {
-                        \Illuminate\Support\Facades\Log::error('Lỗi gửi mail hủy hóa đơn khách vãng lai: ' . $mailEx->getMessage());
+                        \Illuminate\Support\Facades\Log::error('Lỗi gửi mail hủy hóa đơn admin: ' . $mailEx->getMessage());
                     }
                 })->afterResponse();
             }
