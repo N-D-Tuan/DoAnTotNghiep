@@ -18,6 +18,7 @@ window.fetch = async function(resource, config = {}) {
     return originalFetch(resource, config);
 };
 
+let cachedKhungGios = null;
 let toastTimeout;
 let currentClusterId = null;
 let currentClusterName = null;
@@ -572,7 +573,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             .listen('SystemDataUpdated', async (e) => {
                 console.log('⚡ Hệ thống có thay đổi Cụm sân/Sân bóng...');
                 const cacheBuster = new Date().getTime();
-
+                cachedKhungGios = null;
+                
                 // 1. Cập nhật biến toàn cục chứa Giờ mở/đóng cửa mới nhất
                 if (currentClusterId !== null) {
                     try {
@@ -717,93 +719,20 @@ document.addEventListener('DOMContentLoaded', async () => {
                 // 5. TRẠNG THÁI B: Khách đang xem trang Danh sách Cụm Sân
                 else if (document.getElementById('cluster-grid-container')) {
                     try {
-                        const [response, ratingRes] = await Promise.all([
-                            fetch(`${API_BASE_URL}/cum-san?_t=${cacheBuster}`),
-                            fetch(`${API_BASE_URL}/danh-gia?_t=${cacheBuster}`)
-                        ]);
+                        const response = await fetch(`${API_BASE_URL}/cum-san?_t=${cacheBuster}`);
                         const res = await response.json();
-                        const ratingMap = (await ratingRes.json()).data || {};
-                        allActiveClusters = (res.data || []).filter(c => c.TrangThai !== 'BaoTri').map(c => {
-                            const r = ratingMap[c.ID];
-                            return {
-                                ...c,
-                                avg_rating: r ? Number(r.trung_binh_sao) : (c.danh_gias_avg_so_sao ? Number(c.danh_gias_avg_so_sao) : 0),
-                                total_reviews: r ? Number(r.tong_danh_gia) : Number(c.danh_gias_count || 0)
-                            };
-                        });
-                        filterClusters(); 
+                        allActiveClusters = (res.data || []).filter(c => c.TrangThai !== 'BaoTri').map(c => ({
+                            ...c,
+                            avg_rating: c.trung_binh_sao ? Number(c.trung_binh_sao) : 0,
+                            total_reviews: Number(c.danh_gias_count || 0)
+                        }));
+                        filterClusters();
                     } catch(err) { console.error(err); }
                 }
                 // 6. TRẠNG THÁI C: Khách đang xem trang chi tiết Sân con bên trong 1 Cụm
                 else if (currentClusterId !== null && currentPitchId === null && document.getElementById('customer-pitches-list-container')) {
                     await refreshCustomerPitchesRealtime();
                 }
-                // else if (currentClusterId !== null && currentPitchId === null && document.querySelector('.cluster-detail-header')) {
-                //     try {
-                //         const headerInfo = document.querySelector('.cluster-detail-info');
-                //         if (headerInfo) {
-                //             headerInfo.innerHTML = `
-                //                 <span><i class="fa-solid fa-location-dot"></i> ${currentClusterAddress}</span>
-                //                 <span><i class="fa-solid fa-clock"></i> ${currentClusterGioMo.substring(0,5)} - ${currentClusterGioDong.substring(0,5)}</span>
-                //             `;
-                //         }
-
-                //         const response = await fetch(`${API_BASE_URL}/san-bong?cum_san_id=${currentClusterId}&_t=${cacheBuster}`);
-                //         const res = await response.json();
-                        
-                //         if (res.success) {
-                //             const activePitches = res.data.filter(sb => sb.TrangThai === 'HoatDong');
-                //             const grouped = {};
-                            
-                //             activePitches.forEach(sb => {
-                //                 const loaiSanName = sb.loaiSan?.TenLoaiSan || sb.loai_san?.TenLoaiSan || 'Loại sân khác';
-                //                 const loaiSanId = sb.ID_LoaiSan;
-                //                 if(!grouped[loaiSanName]) grouped[loaiSanName] = { id: loaiSanId, pitches: [] };
-                //                 grouped[loaiSanName].pitches.push(sb);
-                //             });
-
-                //             let newHtml = '';
-                //             if (activePitches.length === 0) {
-                //                 newHtml = `<p style="text-align:center; color: var(--text-muted); margin-top: 40px;">Cụm sân này hiện chưa có sân con nào hoạt động.</p>`;
-                //             } else {
-                //                 for (const [loaiSanName, data] of Object.entries(grouped)) {
-                //                     newHtml += `
-                //                         <div class="pitch-section">
-                //                             <div class="pitch-section-title">
-                //                                 <span>${loaiSanName.toUpperCase()}</span>
-                //                                 <span style="font-size: 0.82rem; font-weight: 500; color: var(--text-muted);">${data.pitches.length} sân</span>
-                //                             </div>
-                //                             <div class="pitch-grid">`;
-                //                     data.pitches.forEach(sb => {
-                //                         newHtml += `
-                //                             <div class="pitch-card" onclick="renderSchedule('${currentClusterId}', '${currentClusterName}', '${sb.ID}', '${sb.TenSan}', '${data.id}', '${loaiSanName}')">
-                //                                 <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-                //                                     <div>
-                //                                         <div class="pitch-name">${sb.TenSan}</div>
-                //                                         <div class="pitch-type"><i class="fa-solid fa-layer-group"></i> ${loaiSanName}</div>
-                //                                     </div>
-                //                                     <span style="font-size: 0.75rem; color: var(--primary); background: var(--primary-light); padding: 2px 8px; border-radius: 4px; font-weight: 600;">Hoạt động</span>
-                //                                 </div>
-                //                                 <button class="btn-outline" style="width: 100%; padding: 8px;">Xem lịch trống &rarr;</button>
-                //                             </div>`;
-                //                     });
-                //                     newHtml += `</div></div>`;
-                //                 }
-                //             }
-
-                //             const headerNode = document.querySelector('.cluster-detail-header');
-                //             if (headerNode) {
-                //                 let nextNode = headerNode.nextElementSibling;
-                //                 while (nextNode) {
-                //                     const toRemove = nextNode;
-                //                     nextNode = nextNode.nextElementSibling;
-                //                     toRemove.remove();
-                //                 }
-                //                 headerNode.insertAdjacentHTML('afterend', newHtml);
-                //             }
-                //         }
-                //     } catch(err) { console.error("Lỗi cập nhật ngầm danh sách sân con:", err); }
-                // }
             });
     }
 );
@@ -2033,28 +1962,22 @@ async function renderClusters() {
 
     currentClusterId = null; currentPitchName = null; currentPitchId = null;
     resetCustomerPitchFilterStateHard();
-    appContent.innerHTML = `<div style="text-align:center; padding: 60px;"><i class="fa-solid fa-spinner fa-spin" style="font-size: 2rem; color: var(--primary);"></i><p style="margin-top: 12px; color: var(--text-muted); font-weight: 500;">Đang tải danh sách cụm sân...</p></div>`;
+
+    // Chỉ hiện spinner nếu chưa có dữ liệu cụm sân nào trong RAM
+    if (allActiveClusters.length === 0) {
+        appContent.innerHTML = `<div style="text-align:center; padding: 60px;"><i class="fa-solid fa-spinner fa-spin" style="font-size: 2rem; color: var(--primary);"></i><p style="margin-top: 12px; color: var(--text-muted); font-weight: 500;">Đang tải danh sách cụm sân...</p></div>`;
+    }
 
     try {
-        const [response, ratingRes] = await Promise.all([
-            fetch(`${API_BASE_URL}/cum-san`),
-            fetch(`${API_BASE_URL}/danh-gia`)
-        ]);
-        
+        const response = await fetch(`${API_BASE_URL}/cum-san`);
         const res = await response.json();
-        const ratingMap = (await ratingRes.json()).data || {};
 
-        // 1. Lọc sân hoạt động và gắn thông tin sao trung bình + tổng đánh giá (KHÔNG ghi đè lại ở dưới)
-        allActiveClusters = (res.data || []).filter(c => c.TrangThai !== 'BaoTri').map(c => {
-            const r = ratingMap[c.ID];
-            const avg = r ? Number(r.trung_binh_sao) : (c.danh_gias_avg_so_sao ? Number(c.danh_gias_avg_so_sao) : 0);
-            const total = r ? Number(r.tong_danh_gia) : Number(c.danh_gias_count || 0);
-            return {
-                ...c,
-                avg_rating: avg,
-                total_reviews: total
-            };
-        });
+        // 1. Lọc ra các cụm sân đang hoạt động (không bảo trì) và tính toán đánh giá trung bình
+        allActiveClusters = (res.data || []).filter(c => c.TrangThai !== 'BaoTri').map(c => ({
+            ...c,
+            avg_rating: c.trung_binh_sao ? Number(c.trung_binh_sao) : 0,
+            total_reviews: Number(c.danh_gias_count || 0)
+        }));
 
         // 2. Trích xuất danh sách Phường tự động từ dữ liệu cụm sân
         const uniquePhuongs = [];
@@ -2266,35 +2189,24 @@ function syncCustomerPitchDatesWithPurpose() {
     renderCustomerPitchResults();
 }
 
-async function fetchCustomerClusterBookedMap(pitches) {
+async function fetchCustomerClusterBookedMap(clusterId) {
     const cacheBuster = Date.now();
-    const entries = await Promise.all(
-        pitches.map(async (sb) => {
-            const pId = String(sb.MaSanBong || sb.ID);
-            try {
-                const r = await fetch(`${API_BASE_URL}/dat-san/da-dat?id_san_bong=${pId}&_t=${cacheBuster}`);
-                const j = await r.json();
-                return [pId, j.data || []];
-            } catch (err) {
-                return [pId, []];
-            }
-        })
-    );
-    return Object.fromEntries(entries);
+    try {
+        const r = await fetch(`${API_BASE_URL}/dat-san/da-dat?cum_san_id=${clusterId}&_t=${cacheBuster}`);
+        const list = (await r.json()).data || [];
+        const map = {};
+        list.forEach(item => {
+            const pId = String(item.MaSanBong);
+            if (!map[pId]) map[pId] = [];
+            map[pId].push(item);
+        });
+        return map;
+    } catch (err) {
+        return {};
+    }
 }
 
 async function renderPitches(clusterId, clusterName, clusterAddress, gioMo, gioDong) {
-    await loadUserTournaments();
-    if (currentBookingPurpose !== 'normal') {
-        const tour = userActiveTournaments.find(t => (t.MaGiaiDau || t.ID) == currentBookingPurpose);
-        if (!tour || (tour.ID_CumSan != clusterId && tour.id_cum_san != clusterId && tour.MaCumSan != clusterId)) {
-            currentBookingPurpose = 'normal';
-            sessionStorage.setItem('dn_football_booking_purpose', 'normal');
-            selectedSlots = [];
-            saveToSession();
-        }
-    }
-
     if (clusterId) currentClusterId = clusterId;
     if (clusterName) currentClusterName = clusterName;
     if (clusterAddress !== undefined && clusterAddress !== '') currentClusterAddress = clusterAddress;
@@ -2306,22 +2218,34 @@ async function renderPitches(clusterId, clusterName, clusterAddress, gioMo, gioD
     currentLoaiSanId = null;
     currentPitchType = null;
 
-    // Kiểm tra xem có đang quay lại đúng Cụm sân vừa xem hay không -> nếu đúng thì GIỮ NGUYÊN bộ lọc
     const isSameCluster = customerPitchFilterState.clusterId !== null && String(customerPitchFilterState.clusterId) === String(clusterId);
 
     appContent.innerHTML = `<div style="text-align:center; padding: 60px;"><i class="fa-solid fa-spinner fa-spin" style="font-size: 2rem; color: var(--primary);"></i><p style="margin-top: 12px; color: var(--text-muted);">Đang tải danh sách sân con và lịch trống...</p></div>`;
 
     try {
-        const [sbRes, gtRes, kgRes] = await Promise.all([
-            fetch(`${API_BASE_URL}/san-bong?cum_san_id=${clusterId}`),
-            fetch(`${API_BASE_URL}/gia-tien?cum_san_id=${clusterId}`),
-            fetch(`${API_BASE_URL}/khung-gio`)
+        const [sbRes, gtRes, kgData, bookedMap] = await Promise.all([
+            fetch(`${API_BASE_URL}/san-bong?cum_san_id=${clusterId}`).then(r => r.json()),
+            fetch(`${API_BASE_URL}/gia-tien?cum_san_id=${clusterId}`).then(r => r.json()),
+            cachedKhungGios
+                ? Promise.resolve(cachedKhungGios)
+                : fetch(`${API_BASE_URL}/khung-gio`).then(r => r.json()).then(j => { cachedKhungGios = j.data || []; return cachedKhungGios; }),
+            fetchCustomerClusterBookedMap(clusterId),
+            currentBookingPurpose !== 'normal' ? loadUserTournaments() : Promise.resolve()
         ]);
 
-        const activePitches = ((await sbRes.json()).data || []).filter(sb => sb.TrangThai === 'HoatDong');
-        const giaTiens = (await gtRes.json()).data || [];
-        const khungGios = (await kgRes.json()).data || [];
-        const bookedMap = activePitches.length > 0 ? await fetchCustomerClusterBookedMap(activePitches) : {};
+        if (currentBookingPurpose !== 'normal') {
+            const tour = userActiveTournaments.find(t => (t.MaGiaiDau || t.ID) == currentBookingPurpose);
+            if (!tour || (tour.ID_CumSan != clusterId && tour.id_cum_san != clusterId && tour.MaCumSan != clusterId)) {
+                currentBookingPurpose = 'normal';
+                sessionStorage.setItem('dn_football_booking_purpose', 'normal');
+                selectedSlots = [];
+                saveToSession();
+            }
+        }
+
+        const activePitches = (sbRes.data || []).filter(sb => sb.TrangThai === 'HoatDong');
+        const giaTiens = gtRes.data || [];
+        const khungGios = kgData || [];
         const dateOptions = buildCustomerPitchDateOptions();
         const validYmds = new Set(dateOptions.map(d => d.ymd));
 
@@ -2935,7 +2859,7 @@ async function refreshCustomerPitchesRealtime() {
         customerPitchFilterState.gioMo = (currentClusterGioMo || '06:00').substring(0, 5);
         customerPitchFilterState.gioDong = (currentClusterGioDong || '22:00').substring(0, 5);
         customerPitchFilterState.clusterAddress = currentClusterAddress || customerPitchFilterState.clusterAddress;
-        customerPitchFilterState.bookedMap = activePitches.length > 0 ? await fetchCustomerClusterBookedMap(activePitches) : {};
+        customerPitchFilterState.bookedMap = activePitches.length > 0 ? await fetchCustomerClusterBookedMap(currentClusterId) : {};
 
         const headerInfo = document.querySelector('.cluster-detail-info');
         if (headerInfo) {
