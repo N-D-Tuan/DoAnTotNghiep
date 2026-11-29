@@ -192,6 +192,73 @@ class DatSanController extends Controller
             }
         }
 
+        // 0. KIỂM TRA TRẠNG THÁI SÂN, GIỜ HOẠT ĐỘNG & ĐỐI CHIẾU GIÁ THỰC TẾ TỪ DB
+        $toMins = function (string $t, bool $isEnd = false): int {
+            [$h, $m] = array_map('intval', explode(':', substr($t, 0, 5)));
+            $mins = $h * 60 + $m;
+            return ($isEnd && $mins === 0) ? 1440 : $mins;
+        };
+
+        $invalidSlots = [];
+        $invalidMessages = [];
+        $validatedSlots = [];
+
+        foreach ($slots as $slot) {
+            $gioBatDau = explode(' - ', $slot['time'])[0] . ':00';
+            $khungGio = KhungGio::where('GioBatDau', $gioBatDau)->first();
+            $sanBong = SanBong::with('cumSan')->find($slot['pitchId']);
+
+            // a) Kiểm tra Sân con & Cụm sân có tồn tại và đang hoạt động không
+            if (
+                !$khungGio || !$sanBong || $sanBong->TrangThai !== 'HoatDong' ||
+                !$sanBong->cumSan || $sanBong->cumSan->TrangThai === 'BaoTri' || $sanBong->cumSan->deleted_at !== null
+            ) {
+                $invalidSlots[] = $slot['id'] ?? null;
+                $invalidMessages[] = "[{$slot['time']} ngày {$slot['date']} - Sân/Cụm sân tạm ngưng]";
+                continue;
+            }
+
+            // b) Kiểm tra khung giờ có nằm trong GioMoCua - GioDongCua hiện tại không
+            $s = $toMins($khungGio->GioBatDau, false);
+            $e = $toMins($khungGio->GioKetThuc, true);
+            $open = $toMins($sanBong->cumSan->GioMoCua, false);
+            $close = $toMins($sanBong->cumSan->GioDongCua, true);
+
+            if ($s < $open || $e > $close || $s >= $e) {
+                $invalidSlots[] = $slot['id'] ?? null;
+                $invalidMessages[] = "[{$slot['time']} ngày {$slot['date']} - Ngoài giờ hoạt động]";
+                continue;
+            }
+
+            // c) Kiểm tra bảng giá thực tế trong DB (tránh khung giờ bị đóng hoặc giả mạo giá)
+            $giaTien = DB::table('GiaTien')
+                ->where('MaCumSan', $sanBong->MaCumSan)
+                ->where('MaLoaiSan', $sanBong->MaLoaiSan)
+                ->where('MaKhungGio', $khungGio->MaKhungGio)
+                ->first();
+
+            if (!$giaTien || (float) $giaTien->SoTien <= 0) {
+                $invalidSlots[] = $slot['id'] ?? null;
+                $invalidMessages[] = "[{$slot['time']} ngày {$slot['date']} - Khung giờ ngừng kinh doanh]";
+                continue;
+            }
+
+            // Gán lại đúng giá từ DB để các bước tính cọc, kiểm tra ví, khuyến mãi và VAT phía sau luôn chính xác
+            $slot['price'] = (float) $giaTien->SoTien;
+            $validatedSlots[] = $slot;
+        }
+
+        if (!empty($invalidSlots)) {
+            $msgGop = implode(', ', $invalidMessages);
+            return response()->json([
+                'success'         => false,
+                'message'         => "Rất tiếc! Các khung giờ sau không còn hợp lệ: {$msgGop}. Hệ thống đã tự động gỡ khỏi giỏ hàng!",
+                'failed_slot_ids' => array_values(array_filter($invalidSlots))
+            ]);
+        }
+
+        $slots = $validatedSlots;
+
         // 1. TÍNH TỔNG TIỀN SÂN GỐC & TIỀN CỌC TOÀN GIỎ HÀNG
         $tongTienGocToanGio = array_reduce($slots, function ($carry, $slot) {
             return $carry + (float) $slot['price'];
@@ -1374,14 +1441,54 @@ class DatSanController extends Controller
         $failed_slots = [];
         $failed_messages = [];
 
+        $toMins = function (string $t, bool $isEnd = false): int {
+            [$h, $m] = array_map('intval', explode(':', substr($t, 0, 5)));
+            $mins = $h * 60 + $m;
+            return ($isEnd && $mins === 0) ? 1440 : $mins;
+        };
+
+        $validSlots = [];
         foreach ($slots as $slot) {
             $ngayDa = $slot['dateDb'];
             $khungGio = KhungGio::find($slot['kgId']);
+            $sanBong = SanBong::with('cumSan')->find($slot['pitchId']);
 
-            if (!$khungGio) {
-                return response()->json(['success' => false, 'message' => 'Lỗi dữ liệu khung giờ!']);
+            // 1. Kiểm tra tồn tại & trạng thái bảo trì của Sân / Cụm sân
+            if (
+                !$khungGio || !$sanBong || $sanBong->TrangThai !== 'HoatDong' ||
+                !$sanBong->cumSan || $sanBong->cumSan->TrangThai === 'BaoTri' || $sanBong->cumSan->deleted_at !== null
+            ) {
+                $failed_slots[] = $slot['id'];
+                $failed_messages[] = "[{$slot['timeStr']} ngày {$slot['dateDisplay']} - Sân/Cụm sân tạm ngưng]";
+                continue;
             }
 
+            // 2. Kiểm tra khung giờ nằm trong GioMoCua - GioDongCua hiện tại
+            $s = $toMins($khungGio->GioBatDau, false);
+            $e = $toMins($khungGio->GioKetThuc, true);
+            $open = $toMins($sanBong->cumSan->GioMoCua, false);
+            $close = $toMins($sanBong->cumSan->GioDongCua, true);
+
+            if ($s < $open || $e > $close || $s >= $e) {
+                $failed_slots[] = $slot['id'];
+                $failed_messages[] = "[{$slot['timeStr']} ngày {$slot['dateDisplay']} - Ngoài giờ hoạt động]";
+                continue;
+            }
+
+            // 3. Kiểm tra bảng giá thực tế trong DB (tránh khung giờ bị đóng hoặc đổi giá)
+            $giaTien = DB::table('GiaTien')
+                ->where('MaCumSan', $sanBong->MaCumSan)
+                ->where('MaLoaiSan', $sanBong->MaLoaiSan)
+                ->where('MaKhungGio', $khungGio->MaKhungGio)
+                ->first();
+
+            if (!$giaTien || (float) $giaTien->SoTien <= 0) {
+                $failed_slots[] = $slot['id'];
+                $failed_messages[] = "[{$slot['timeStr']} ngày {$slot['dateDisplay']} - Khung giờ ngừng kinh doanh]";
+                continue;
+            }
+
+            // 4. Kiểm tra trùng lịch đã đặt
             $daDat = DatSan::where('MaSanBong', $slot['pitchId'])
                            ->where('NgayDa', $ngayDa)
                            ->where('MaKhungGio', $khungGio->MaKhungGio)
@@ -1390,20 +1497,26 @@ class DatSanController extends Controller
 
             if ($daDat) {
                 $failed_slots[] = $slot['id'];
-                $failed_messages[] = "[{$slot['timeStr']} ngày {$slot['dateDisplay']}]";
-            } else {
-                $tongTienCoc += ($slot['price'] * 0.3);
+                $failed_messages[] = "[{$slot['timeStr']} ngày {$slot['dateDisplay']} - Đã có người đặt]";
+                continue;
             }
+
+            // Cập nhật lại đúng giá mới nhất từ DB trước khi lưu Cache & tính cọc VNPay
+            $slot['price'] = (float) $giaTien->SoTien;
+            $validSlots[] = $slot;
+            $tongTienCoc += ($slot['price'] * 0.3);
         }
 
         if (!empty($failed_slots)) {
             $msg_gop = implode(', ', $failed_messages);
             return response()->json([
                 'success'         => false,
-                'message'         => "Rất tiếc! Các khung giờ sau vừa bị đặt mất: {$msg_gop}.",
+                'message'         => "Rất tiếc! Các khung giờ sau không còn hợp lệ: {$msg_gop}. Hệ thống sẽ tự động gỡ khỏi giỏ hàng!",
                 'failed_slot_ids' => $failed_slots
             ]);
         }
+
+        $slots = $validSlots;
 
         $vnp_TxnRef = 'GUEST_' . time() . '_' . rand(1000, 9999);
         \Illuminate\Support\Facades\Cache::put('guest_booking_' . $vnp_TxnRef, [
