@@ -480,17 +480,28 @@ class DatSanController extends Controller
     public function layDanhSachDaDat(Request $request)
     {
         $maSanBong = $request->query('ma_san_bong', $request->query('id_san_bong'));
+        $maCumSan  = $request->query('cum_san_id', $request->query('ma_cum_san'));
+        $today     = now()->toDateString();
 
-        $daDat = DatSan::where('MaSanBong', $maSanBong)
-                       ->where('TrangThai', '!=', 'DaHuy')
-                       ->get(['NgayDa', 'MaKhungGio'])
-                       ->map(function ($item) {
-                           return [
-                               'NgayDa'      => $item->NgayDa,
-                               'MaKhungGio'  => $item->MaKhungGio,
-                               'ID_KhungGio' => $item->MaKhungGio,
-                            ];
-                       });
+        $query = DatSan::where('TrangThai', '!=', 'DaHuy')
+                    ->whereDate('NgayDa', '>=', $today);
+
+        if ($maCumSan) {
+            $sanIds = SanBong::where('MaCumSan', $maCumSan)->pluck('MaSanBong');
+            $query->whereIn('MaSanBong', $sanIds);
+        } elseif ($maSanBong) {
+            $query->where('MaSanBong', $maSanBong);
+        }
+
+        $daDat = $query->get(['MaSanBong', 'NgayDa', 'MaKhungGio'])
+                    ->map(function ($item) {
+                        return [
+                            'MaSanBong'   => $item->MaSanBong,
+                            'NgayDa'      => $item->NgayDa,
+                            'MaKhungGio'  => $item->MaKhungGio,
+                            'ID_KhungGio' => $item->MaKhungGio,
+                        ];
+                    });
 
         return response()->json([
             'success' => true,

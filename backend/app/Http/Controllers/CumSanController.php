@@ -18,7 +18,7 @@ class CumSanController extends Controller
 
         $cumSans = CumSan::with('phuong')
             ->withCount('danhGias')
-            ->withAvg('danhGias', 'SoSao')
+            ->withAvg('danhGias as trung_binh_sao', 'SoSao')
             ->get();
 
         return response()->json(['success' => true, 'data' => $cumSans]);
@@ -171,7 +171,7 @@ class CumSanController extends Controller
     {
         $cumSan = CumSan::with('phuong')
             ->withCount('danhGias')
-            ->withAvg('danhGias', 'SoSao')
+            ->withAvg('danhGias as trung_binh_sao', 'SoSao')
             ->find($id);
 
         if (!$cumSan) return response()->json(['success' => false, 'message' => 'Không tìm thấy!']);

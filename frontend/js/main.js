@@ -396,6 +396,7 @@ const breadcrumbEl = document.getElementById('guest-breadcrumb');
 const fieldsSection = document.getElementById('fields-section');
 
 let appState = { clusters: [], currentCluster: null, currentPitch: null };
+let cachedGuestKhungGios = null;
 
 document.addEventListener('DOMContentLoaded', () => {
     if (appContent) {
@@ -432,6 +433,7 @@ document.addEventListener('DOMContentLoaded', () => {
             .listen('SystemDataUpdated', async (e) => {
                 console.log('⚡ Hệ thống có tín hiệu cập nhật dữ liệu (Guest View)...');
                 const cacheBuster = new Date().getTime();
+                cachedGuestKhungGios = null;
                 
                 // A. Nếu đang xem bảng lịch của 1 sân bóng -> Cập nhật các ô Đã đặt / Trống
                 if (appState.currentPitch !== null && document.querySelector('.schedule-table')) {
@@ -483,22 +485,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 // B. Cập nhật ngầm số sao & tổng lượt đánh giá trên danh sách Cụm Sân
                 try {
-                    const [res, ratingRes] = await Promise.all([
-                        fetch(`${API_BASE_URL}/cum-san?_t=${cacheBuster}`),
-                        fetch(`${API_BASE_URL}/danh-gia?_t=${cacheBuster}`)
-                    ]);
+                    const res = await fetch(`${API_BASE_URL}/cum-san?_t=${cacheBuster}`);
                     const data = await res.json();
-                    const ratingMap = (await ratingRes.json()).data || {};
 
-                    appState.clusters = (data.data || []).filter(c => c.TrangThai === 'HoatDong' || (!c.TrangThai && c.deleted_at === null)).map(c => {
-                        const maCS = c.MaCumSan || c.ID;
-                        const r = ratingMap[maCS];
-                        return {
-                            ...c,
-                            avg_rating: r ? Number(r.trung_binh_sao) : (c.danh_gias_avg_so_sao ? Math.round(c.danh_gias_avg_so_sao * 10) / 10 : 0),
-                            total_reviews: r ? Number(r.tong_danh_gia) : (c.danh_gias_count || 0)
-                        };
-                    });
+                    appState.clusters = (data.data || []).filter(c => c.TrangThai === 'HoatDong' || (!c.TrangThai && c.deleted_at === null)).map(c => ({
+                        ...c,
+                        avg_rating: c.trung_binh_sao ? Number(c.trung_binh_sao) : 0,
+                        total_reviews: Number(c.danh_gias_count || 0)
+                    }));
 
                     if (!breadcrumbEl || breadcrumbEl.style.display === 'none' || document.querySelector('.cluster-grid')) {
                         renderClusters();
@@ -550,24 +544,18 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 async function loadClusters() {
-    appContent.innerHTML = '<div style="text-align:center; padding: 40px;"><i class="fa-solid fa-spinner fa-spin fa-2x" style="color:#10B981"></i></div>';
+    if (appState.clusters.length === 0) {
+        appContent.innerHTML = '<div style="text-align:center; padding: 40px;"><i class="fa-solid fa-spinner fa-spin fa-2x" style="color:#10B981"></i></div>';
+    }
     try {
-        const [res, ratingRes] = await Promise.all([
-            fetch(`${API_BASE_URL}/cum-san`),
-            fetch(`${API_BASE_URL}/danh-gia`)
-        ]);
+        const res = await fetch(`${API_BASE_URL}/cum-san`);
         const data = await res.json();
-        const ratingMap = (await ratingRes.json()).data || {};
 
-        appState.clusters = (data.data || []).filter(c => c.TrangThai === 'HoatDong' || (!c.TrangThai && c.deleted_at === null)).map(c => {
-            const maCS = c.MaCumSan || c.ID;
-            const r = ratingMap[maCS];
-            return {
-                ...c,
-                avg_rating: r ? Number(r.trung_binh_sao) : (c.danh_gias_avg_so_sao ? Math.round(c.danh_gias_avg_so_sao * 10) / 10 : 0),
-                total_reviews: r ? Number(r.tong_danh_gia) : (c.danh_gias_count || 0)
-            };
-        });
+        appState.clusters = (data.data || []).filter(c => c.TrangThai === 'HoatDong' || (!c.TrangThai && c.deleted_at === null)).map(c => ({
+            ...c,
+            avg_rating: c.trung_binh_sao ? Number(c.trung_binh_sao) : 0,
+            total_reviews: Number(c.danh_gias_count || 0)
+        }));
         renderClusters();
     } catch (err) {
         appContent.innerHTML = '<p style="text-align:center; color:red;">Lỗi tải dữ liệu. Vui lòng thử lại.</p>';
@@ -664,21 +652,21 @@ function buildGuestPitchDateOptions() {
     return options;
 }
 
-async function fetchGuestClusterBookedMap(pitches) {
+async function fetchGuestClusterBookedMap(clusterId) {
     const cacheBuster = Date.now();
-    const entries = await Promise.all(
-        pitches.map(async (sb) => {
-            const pId = String(sb.MaSanBong || sb.ID);
-            try {
-                const r = await fetch(`${API_BASE_URL}/dat-san/da-dat?id_san_bong=${pId}&_t=${cacheBuster}`);
-                const j = await r.json();
-                return [pId, j.data || []];
-            } catch (err) {
-                return [pId, []];
-            }
-        })
-    );
-    return Object.fromEntries(entries);
+    try {
+        const r = await fetch(`${API_BASE_URL}/dat-san/da-dat?cum_san_id=${clusterId}&_t=${cacheBuster}`);
+        const list = (await r.json()).data || [];
+        const map = {};
+        list.forEach(item => {
+            const pId = String(item.MaSanBong);
+            if (!map[pId]) map[pId] = [];
+            map[pId].push(item);
+        });
+        return map;
+    } catch (err) {
+        return {};
+    }
 }
 
 async function loadPitches(clusterId) {
@@ -686,22 +674,23 @@ async function loadPitches(clusterId) {
     appState.currentPitch = null;
     renderBreadcrumb('pitches');
 
-    // Giữ nguyên bộ lọc nếu quay lại đúng Cụm sân vừa xem
     const isSameCluster = guestPitchFilterState.clusterId !== null && String(guestPitchFilterState.clusterId) === String(clusterId);
 
     appContent.innerHTML = '<div style="text-align:center; padding: 40px;"><i class="fa-solid fa-spinner fa-spin fa-2x" style="color:#16A34A"></i><p style="margin-top:10px; color:var(--text-muted);">Đang tải danh sách sân và lịch trống...</p></div>';
 
     try {
-        const [sbRes, gtRes, kgRes] = await Promise.all([
-            fetch(`${API_BASE_URL}/san-bong?cum_san_id=${clusterId}`),
-            fetch(`${API_BASE_URL}/gia-tien?cum_san_id=${clusterId}`),
-            fetch(`${API_BASE_URL}/khung-gio`)
+        const [sbRes, gtRes, kgData, bookedMap] = await Promise.all([
+            fetch(`${API_BASE_URL}/san-bong?cum_san_id=${clusterId}`).then(r => r.json()),
+            fetch(`${API_BASE_URL}/gia-tien?cum_san_id=${clusterId}`).then(r => r.json()),
+            cachedGuestKhungGios
+                ? Promise.resolve(cachedGuestKhungGios)
+                : fetch(`${API_BASE_URL}/khung-gio`).then(r => r.json()).then(j => { cachedGuestKhungGios = j.data || []; return cachedGuestKhungGios; }),
+            fetchGuestClusterBookedMap(clusterId)
         ]);
 
-        const activePitches = ((await sbRes.json()).data || []).filter(sb => sb.TrangThai === 'HoatDong');
-        const giaTiens = (await gtRes.json()).data || [];
-        const khungGios = (await kgRes.json()).data || [];
-        const bookedMap = activePitches.length > 0 ? await fetchGuestClusterBookedMap(activePitches) : {};
+        const activePitches = (sbRes.data || []).filter(sb => sb.TrangThai === 'HoatDong');
+        const giaTiens = gtRes.data || [];
+        const khungGios = kgData || [];
         const dateOptions = buildGuestPitchDateOptions();
         const validYmds = new Set(dateOptions.map(d => d.ymd));
 
@@ -1271,14 +1260,14 @@ async function refreshGuestPitchesRealtime() {
     try {
         const cId = appState.currentCluster.MaCumSan || appState.currentCluster.ID;
         const cacheBuster = Date.now();
-        const [sbRes, gtRes] = await Promise.all([
-            fetch(`${API_BASE_URL}/san-bong?cum_san_id=${cId}&_t=${cacheBuster}`),
-            fetch(`${API_BASE_URL}/gia-tien?cum_san_id=${cId}&_t=${cacheBuster}`)
+        const [sbRes, gtRes, bookedMap] = await Promise.all([
+            fetch(`${API_BASE_URL}/san-bong?cum_san_id=${cId}&_t=${cacheBuster}`).then(r => r.json()),
+            fetch(`${API_BASE_URL}/gia-tien?cum_san_id=${cId}&_t=${cacheBuster}`).then(r => r.json()),
+            fetchGuestClusterBookedMap(cId)
         ]);
-        const activePitches = ((await sbRes.json()).data || []).filter(sb => sb.TrangThai === 'HoatDong');
-        guestPitchFilterState.pitches = activePitches;
-        guestPitchFilterState.giaTiens = (await gtRes.json()).data || [];
-        guestPitchFilterState.bookedMap = activePitches.length > 0 ? await fetchGuestClusterBookedMap(activePitches) : {};
+        guestPitchFilterState.pitches = (sbRes.data || []).filter(sb => sb.TrangThai === 'HoatDong');
+        guestPitchFilterState.giaTiens = gtRes.data || [];
+        guestPitchFilterState.bookedMap = bookedMap;
         renderGuestPitchSidebar();
         renderGuestPitchResults();
     } catch (err) {
