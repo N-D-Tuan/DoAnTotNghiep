@@ -35,6 +35,7 @@ let currentBookingSearch = '';
 let currentBookingDate = '';
 let currentBookingStatus = 'All';
 let currentBookingTab = 'phong_trao';
+let currentBookingSort = 'newest';
 let currentBookingPurpose = sessionStorage.getItem('dn_football_booking_purpose') || 'normal';
 let availablePromotions = [];
 let selectedPromotion = null;
@@ -3410,6 +3411,7 @@ async function renderMyBookings() {
     currentBookingDate = '';
     currentBookingStatus = 'All';
     currentBookingTab = 'phong_trao';
+    currentBookingSort = 'newest';
 
     appContent.innerHTML = `
         <div class="page-header" style="margin-bottom: 24px; padding: 22px 28px; border-radius: 18px; background: linear-gradient(135deg, #ffffff 0%, #f0fdf4 100%); border: 1px solid #bbf7d0; border-left: 5px solid var(--primary); box-shadow: var(--shadow-sm); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
@@ -3438,19 +3440,22 @@ async function renderMyBookings() {
 
             <!-- CỘT PHẢI: BỘ LỌC & DANH SÁCH -->
             <div style="flex: 1; min-width: 0;">
-                <div style="display: flex; gap: 12px; margin-bottom: 22px; flex-wrap: wrap; background: #ffffff; padding: 14px; border-radius: 14px; border: 1px solid var(--border); box-shadow: var(--shadow-sm);">
-                    <div style="flex: 1; min-width: 220px; position: relative;">
-                        <i class="fa-solid fa-magnifying-glass" style="position: absolute; left: 15px; top: 50%; transform: translateY(-50%); color: var(--text-muted);"></i>
-                        <input type="text" id="search-booking" class="form-control" placeholder="Tìm tên sân, cụm sân, giải đấu..." style="padding-left: 40px; height: 42px; background: #f8fafc;" oninput="handleBookingSearch(this.value)" value="${currentBookingSearch}">
+                <div style="background: #ffffff; padding: 14px; border-radius: 14px; border: 1px solid var(--border); box-shadow: var(--shadow-sm); margin-bottom: 20px;">
+                    <!-- Hàng 1: Tìm kiếm, Ngày đá, Sắp xếp -->
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+                        <div style="flex: 1; min-width: 220px; position: relative;">
+                            <i class="fa-solid fa-magnifying-glass" style="position: absolute; left: 15px; top: 50%; transform: translateY(-50%); color: var(--text-muted);"></i>
+                            <input type="text" id="search-booking" class="form-control" placeholder="Tìm mã HĐ, tên sân, cụm sân, giải đấu..." style="padding-left: 40px; height: 42px; background: #f8fafc;" oninput="handleBookingSearch(this.value)" value="${currentBookingSearch}">
+                        </div>
+                        <input type="date" id="filter-booking-date" class="form-control" style="width: 160px; height: 42px; background: #f8fafc; cursor: pointer;" onchange="handleBookingDate(this.value)" value="${currentBookingDate}" title="Lọc theo ngày đá">
+                        <select id="sort-booking" class="form-control" style="width: auto; min-width: 240px; height: 42px; padding: 0 34px 0 12px; background: #f8fafc; font-weight: 600; color: #334155; cursor: pointer;" onchange="handleBookingSort(this.value)">
+                            <option value="newest" ${currentBookingSort === 'newest' ? 'selected' : ''}>Sắp xếp: Mới đặt nhất</option>
+                            <option value="upcoming" ${currentBookingSort === 'upcoming' ? 'selected' : ''}>Sắp xếp: Gần giờ đá nhất</option>
+                        </select>
                     </div>
-                    <input type="date" id="filter-booking-date" class="form-control" style="width: 165px; height: 42px; background: #f8fafc; cursor: pointer;" onchange="handleBookingDate(this.value)" value="${currentBookingDate}">
-                    <select id="filter-booking-status" class="form-control" style="width: 185px; height: 42px; background: #f8fafc; font-weight: 600; color: #334155; cursor: pointer;" onchange="handleBookingStatus(this.value)">
-                        <option value="All" ${currentBookingStatus === 'All' ? 'selected' : ''}>Tất cả trạng thái</option>
-                        <option value="DaCoc" ${currentBookingStatus === 'DaCoc' ? 'selected' : ''}>Đã cọc</option>
-                        <option value="HoanThanh" ${currentBookingStatus === 'HoanThanh' ? 'selected' : ''}>Hoàn thành</option>
-                        <option value="DaHuy" ${currentBookingStatus === 'DaHuy' ? 'selected' : ''}>Đã hủy</option>
-                        <option value="KhongDen" ${currentBookingStatus === 'KhongDen' ? 'selected' : ''}>Không đến</option>
-                    </select>
+
+                    <!-- Hàng 2: Thanh nút lọc nhanh trạng thái kèm số lượng -->
+                    <div id="booking-status-pills" style="display: flex; gap: 8px; flex-wrap: wrap; padding-top: 10px; border-top: 1px dashed #e2e8f0;"></div>
                 </div>
 
                 <div id="my-bookings-container" style="min-height: 300px; position: relative;">
@@ -3488,17 +3493,127 @@ function switchBookingTab(tab) {
 function handleBookingSearch(val) { currentBookingSearch = val.toLowerCase().trim(); applyBookingFiltersAndRender(); }
 function handleBookingDate(val) { currentBookingDate = val; applyBookingFiltersAndRender(); }
 function handleBookingStatus(val) { currentBookingStatus = val; applyBookingFiltersAndRender(); }
+function handleBookingSort(val) { currentBookingSort = val; applyBookingFiltersAndRender(); }
+
+function toggleInvoiceBody(bodyId, btnEl, matchCount) {
+    const body = document.getElementById(bodyId);
+    if (!body) return;
+    const isHidden = body.style.display === 'none';
+    body.style.display = isHidden ? 'block' : 'none';
+    btnEl.innerHTML = isHidden
+        ? `<i class="fa-solid fa-chevron-up"></i> Thu gọn`
+        : `<i class="fa-solid fa-chevron-down"></i> Xem chi tiết (${matchCount} trận)`;
+}
 
 function applyBookingFiltersAndRender() {
     const container = document.getElementById('my-bookings-container');
     if (!container) return;
 
+    // Ưu tiên thứ tự trạng thái: Đã cọc -> Hoàn thành -> Không đến -> Đã hủy
+    const STATUS_PRIORITY = { DaCoc: 1, HoanThanh: 2, KhongDen: 3, DaHuy: 4 };
+
+    const getInvoiceVisualStyle = (trangThai, isTournament = false) => {
+        if (trangThai === 'DaCoc') {
+            return {
+                borderLeft: isTournament ? '#4338ca' : 'var(--primary)',
+                bg: '#ffffff',
+                opacity: '1'
+            };
+        }
+        if (trangThai === 'HoanThanh') {
+            return { borderLeft: '#2563eb', bg: '#ffffff', opacity: '1' };
+        }
+        if (trangThai === 'KhongDen') {
+            return { borderLeft: '#64748b', bg: '#f8fafc', opacity: '0.9' };
+        }
+        return { borderLeft: '#ef4444', bg: '#fafafa', opacity: '0.82' }; // DaHuy
+    };
+
+    const isJustBooked = (ngayTao, trangThai) => {
+        if (trangThai !== 'DaCoc' || !ngayTao) return false;
+        const createdMs = new Date(ngayTao).getTime();
+        if (isNaN(createdMs)) return false;
+        return (Date.now() - createdMs) <= 30 * 60 * 1000; // Trong vòng 30 phút gần nhất
+    };
+
+    const getCreatedTimeMs = (hdObj, matches) => {
+        if (hdObj?.NgayTao) {
+            const t = new Date(hdObj.NgayTao).getTime();
+            if (!isNaN(t)) return t;
+        }
+        const first = matches[0];
+        if (first?.NgayTao) {
+            const t = new Date(first.NgayTao).getTime();
+            if (!isNaN(t)) return t;
+        }
+        return 0;
+    };
+
+    const getEarliestActiveMatchMs = (matches) => {
+        const active = matches.filter(m => m.TrangThai === 'DaCoc');
+        const list = active.length > 0 ? active : matches;
+        let minMs = Infinity;
+        list.forEach(m => {
+            const t = new Date(`${m.NgayDa}T${m.khung_gio?.GioBatDau || '00:00:00'}`).getTime();
+            if (!isNaN(t) && t < minMs) minMs = t;
+        });
+        return minMs === Infinity ? 0 : minMs;
+    };
+
+    // Sắp xếp danh sách hóa đơn theo 2 tầng
+    const sortInvoiceGroups = (groups) => {
+        return groups.sort((a, b) => {
+            const pA = STATUS_PRIORITY[a.trangThaiHD] || 99;
+            const pB = STATUS_PRIORITY[b.trangThaiHD] || 99;
+            if (pA !== pB) return pA - pB;
+
+            // Tầng 2: Trong nhóm DaCoc cho phép chọn "Gần giờ đá nhất" hoặc "Mới đặt nhất"
+            if (a.trangThaiHD === 'DaCoc' && currentBookingSort === 'upcoming') {
+                return a._earliestMatchMs - b._earliestMatchMs;
+            }
+            // Mặc định: Mới đặt nhất lên đầu
+            return b._createdMs - a._createdMs;
+        });
+    };
+
+    // Vẽ thanh nút lọc nhanh kèm số lượng
+    const renderStatusPills = (allGroupsForTab) => {
+        const pillsBox = document.getElementById('booking-status-pills');
+        if (!pillsBox) return;
+
+        const counts = { All: allGroupsForTab.length, DaCoc: 0, HoanThanh: 0, KhongDen: 0, DaHuy: 0 };
+        allGroupsForTab.forEach(g => {
+            if (counts[g.trangThaiHD] !== undefined) counts[g.trangThaiHD]++;
+        });
+
+        const pills = [
+            { key: 'All',       label: 'Tất cả',     color: '#0f172a', activeBg: '#0f172a' },
+            { key: 'DaCoc',     label: 'Đã cọc',     color: '#b45309', activeBg: '#d97706' },
+            { key: 'HoanThanh', label: 'Hoàn thành', color: '#047857', activeBg: '#059669' },
+            { key: 'KhongDen',  label: 'Không đến',  color: '#475569', activeBg: '#475569' },
+            { key: 'DaHuy',     label: 'Đã hủy',     color: '#b91c1c', activeBg: '#dc2626' }
+        ];
+
+        pillsBox.innerHTML = pills.map(p => {
+            const isActive = currentBookingStatus === p.key;
+            const style = isActive
+                ? `background:${p.activeBg}; color:#fff; border:1px solid ${p.activeBg};`
+                : `background:#f8fafc; color:${p.color}; border:1px solid #cbd5e1;`;
+            return `
+                <button type="button" onclick="handleBookingStatus('${p.key}')" style="${style} padding:6px 13px; border-radius:999px; font-size:0.82rem; font-weight:700; cursor:pointer; transition:0.15s; display:inline-flex; align-items:center; gap:6px;">
+                    <span>${p.label}</span>
+                    <span style="background:${isActive ? 'rgba(255,255,255,0.25)' : '#e2e8f0'}; color:${isActive ? '#fff' : '#334155'}; padding:1px 7px; border-radius:999px; font-size:0.74rem;">${counts[p.key]}</span>
+                </button>
+            `;
+        }).join('');
+    };
+
     const renderBadge = (trangThai) => {
         let badgeColor = '#475569', badgeBg = '#f1f5f9', borderColor = '#cbd5e1', viStatus = trangThai;
-        if(trangThai === 'DaCoc') { badgeColor = '#b45309'; badgeBg = '#fef3c7'; borderColor = '#fde68a'; viStatus = 'Đã cọc'; }
-        else if(trangThai === 'DaHuy') { badgeColor = '#b91c1c'; badgeBg = '#fee2e2'; borderColor = '#fecaca'; viStatus = 'Đã hủy'; }
-        else if(trangThai === 'HoanThanh') { badgeColor = '#047857'; badgeBg = '#d1fae5'; borderColor = '#a7f3d0'; viStatus = 'Hoàn thành'; }
-        else if(trangThai === 'KhongDen') { badgeColor = '#475569'; badgeBg = '#e2e8f0'; borderColor = '#cbd5e1'; viStatus = 'Không đến'; }
+        if (trangThai === 'DaCoc') { badgeColor = '#b45309'; badgeBg = '#fef3c7'; borderColor = '#fde68a'; viStatus = 'Đã cọc'; }
+        else if (trangThai === 'DaHuy') { badgeColor = '#b91c1c'; badgeBg = '#fee2e2'; borderColor = '#fecaca'; viStatus = 'Đã hủy'; }
+        else if (trangThai === 'HoanThanh') { badgeColor = '#047857'; badgeBg = '#d1fae5'; borderColor = '#a7f3d0'; viStatus = 'Hoàn thành'; }
+        else if (trangThai === 'KhongDen') { badgeColor = '#475569'; badgeBg = '#e2e8f0'; borderColor = '#cbd5e1'; viStatus = 'Không đến'; }
         return `<span style="padding: 4px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: ${badgeBg}; color: ${badgeColor}; border: 1px solid ${borderColor}; white-space: nowrap;">${viStatus}</span>`;
     };
 
@@ -3506,12 +3621,14 @@ function applyBookingFiltersAndRender() {
         if (!dateString) return '';
         const d = new Date(dateString);
         const pad = n => n < 10 ? '0' + n : n;
-        return `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()}`;
+        return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
     };
 
     let html = '';
 
-    // LUỒNG 1: TAB PHONG TRÀO (GOM NHÓM THEO HÓA ĐƠN ĐẶT SÂN TRƯỚC, LỌC THEO TRẠNG THÁI HÓA ĐƠN)
+    // =========================================================
+    // LUỒNG 1: TAB PHONG TRÀO
+    // =========================================================
     if (currentBookingTab === 'phong_trao') {
         const invoiceGroupsMap = new Map();
 
@@ -3521,6 +3638,7 @@ function applyBookingFiltersAndRender() {
             const key = item.MaHoaDonDatSan || ('LE_' + (item.MaDatSan || item.ID));
             if (!invoiceGroupsMap.has(key)) {
                 invoiceGroupsMap.set(key, {
+                    key,
                     maHoaDon: item.MaHoaDonDatSan || null,
                     hoaDonObj: item.hoa_don_dat_san || item.hoaDonDatSan || null,
                     matches: []
@@ -3533,30 +3651,28 @@ function applyBookingFiltersAndRender() {
             grp.matches.push(item);
         });
 
-        const filteredInvoiceGroups = Array.from(invoiceGroupsMap.values()).filter(group => {
-            const hd = group.hoaDonObj;
-            // Sắp xếp các trận trong hóa đơn theo ngày đá và giờ bắt đầu
+        const allGroups = Array.from(invoiceGroupsMap.values()).map(group => {
+            // Sắp xếp các trận con: Ưu tiên trạng thái (DaCoc -> HoanThanh -> KhongDen -> DaHuy), rồi ngày/giờ tăng dần
             group.matches.sort((a, b) => {
+                const pA = STATUS_PRIORITY[a.TrangThai] || 99;
+                const pB = STATUS_PRIORITY[b.TrangThai] || 99;
+                if (pA !== pB) return pA - pB;
                 const dateCmp = String(a.NgayDa || '').localeCompare(String(b.NgayDa || ''));
                 if (dateCmp !== 0) return dateCmp;
-                const timeA = a.khung_gio?.GioBatDau || '';
-                const timeB = b.khung_gio?.GioBatDau || '';
-                return timeA.localeCompare(timeB);
+                return (a.khung_gio?.GioBatDau || '').localeCompare(b.khung_gio?.GioBatDau || '');
             });
 
-            // Xác định trạng thái của Hóa đơn đặt sân
-            const trangThaiHD = hd?.TrangThai || (group.matches.some(m => m.TrangThai === 'DaCoc') ? 'DaCoc' : group.matches[0]?.TrangThai);
-            group.trangThaiHD = trangThaiHD;
+            group.trangThaiHD = group.hoaDonObj?.TrangThai || (group.matches.some(m => m.TrangThai === 'DaCoc') ? 'DaCoc' : group.matches[0]?.TrangThai);
+            group._createdMs = getCreatedTimeMs(group.hoaDonObj, group.matches);
+            group._earliestMatchMs = getEarliestActiveMatchMs(group.matches);
+            return group;
+        });
 
-            // 1. Lọc theo Trạng thái Hóa đơn đặt sân
-            const matchStatus = currentBookingStatus === 'All' || trangThaiHD === currentBookingStatus;
+        renderStatusPills(allGroups);
 
-            // 2. Lọc theo Ngày đá (Giữ nguyên cả hóa đơn nếu có trận trùng ngày)
-            const matchDate = currentBookingDate
-                ? group.matches.some(item => item.NgayDa === currentBookingDate)
-                : true;
-
-            // 3. Lọc theo Từ khóa tìm kiếm
+        const filteredInvoiceGroups = sortInvoiceGroups(allGroups.filter(group => {
+            const matchStatus = currentBookingStatus === 'All' || group.trangThaiHD === currentBookingStatus;
+            const matchDate = currentBookingDate ? group.matches.some(item => item.NgayDa === currentBookingDate) : true;
             const maHD = String(group.maHoaDon || '').toLowerCase();
             const matchSearch = currentBookingSearch === '' || maHD.includes(currentBookingSearch) || group.matches.some(item => {
                 const sanBong = item.san_bong ? item.san_bong.TenSan.toLowerCase() : '';
@@ -3564,39 +3680,39 @@ function applyBookingFiltersAndRender() {
                 const maVe = `pt-${item.MaDatSan || item.ID}`.toLowerCase();
                 return sanBong.includes(currentBookingSearch) || cumSan.includes(currentBookingSearch) || maVe.includes(currentBookingSearch);
             });
-
             return matchStatus && matchDate && matchSearch;
-        });
+        }));
 
         if (filteredInvoiceGroups.length === 0) {
             container.innerHTML = `<div class="schedule-container" style="padding: 50px 20px; text-align: center; background: white; border-radius: 16px; border: 1px dashed #cbd5e1;"><i class="fa-regular fa-calendar-xmark" style="font-size: 3rem; color: #cbd5e1; margin-bottom: 14px;"></i><p style="color: var(--text-muted); font-size: 1rem; font-weight: 500;">Không có hóa đơn đặt sân phong trào nào phù hợp.</p></div>`;
             return;
         }
 
-        filteredInvoiceGroups.forEach(group => {
+        filteredInvoiceGroups.forEach((group, idx) => {
             const hd = group.hoaDonObj;
             const maHDDisplay = group.maHoaDon ? `#${group.maHoaDon}` : `#PT-${group.matches[0].ID}`;
             const allInvoiceMatches = group.matches;
-
             const trangThaiHD = group.trangThaiHD;
+            const visual = getInvoiceVisualStyle(trangThaiHD, false);
+            const isCollapsedDefault = (trangThaiHD === 'DaHuy' || trangThaiHD === 'KhongDen');
+            const bodyId = `inv-body-pt-${idx}`;
+
             const tongTienHD = hd ? Number(hd.TongTien ?? hd.TongTienSan) : allInvoiceMatches.reduce((s, m) => s + Number(m.TongTien), 0);
             const thueVATHD = hd ? Number(hd.ThueVAT || 0) : 0;
             const tenKMHD = hd?.khuyen_mai?.TenKhuyenMai || hd?.khuyenMai?.TenKhuyenMai || null;
 
-            const activeMatchesForKM = trangThaiHD === 'DaHuy'
-                ? allInvoiceMatches
-                : allInvoiceMatches.filter(m => m.TrangThai !== 'DaHuy');
-            const tongTienSanGocHD = activeMatchesForKM.reduce((s, m) => {
-                return s + (m.TrangThai === 'KhongDen' ? Number(m.TienCoc || 0) : Number(m.TongTien || 0));
-            }, 0);
+            const activeMatchesForKM = trangThaiHD === 'DaHuy' ? allInvoiceMatches : allInvoiceMatches.filter(m => m.TrangThai !== 'DaHuy');
+            const tongTienSanGocHD = activeMatchesForKM.reduce((s, m) => s + (m.TrangThai === 'KhongDen' ? Number(m.TienCoc || 0) : Number(m.TongTien || 0)), 0);
             const tienSauGiamHD = Math.max(0, tongTienHD - thueVATHD);
             const soTienGiamHD = Math.max(0, tongTienSanGocHD - tienSauGiamHD);
 
             const tienCocHD = (hd && hd.TienDaCoc !== undefined) ? Number(hd.TienDaCoc) : allInvoiceMatches.reduce((s, m) => s + Number(m.TienCoc), 0);
             const conLaiHD = (trangThaiHD === 'DaHuy') ? 0 : Math.max(0, tongTienHD - tienCocHD);
             const soTranDaCoc = allInvoiceMatches.filter(m => m.TrangThai === 'DaCoc').length;
-
             const ngayTaoStr = hd?.NgayTao ? new Date(hd.NgayTao).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }) : formatDate(group.matches[0].NgayDa);
+            const justBookedBadge = isJustBooked(hd?.NgayTao, trangThaiHD)
+                ? `<span style="padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 800; background: #16a34a; color: #fff;">Mới đặt</span>`
+                : '';
 
             let invoiceActionsHtml = '';
             if (group.maHoaDon && trangThaiHD === 'HoanThanh') {
@@ -3610,6 +3726,13 @@ function applyBookingFiltersAndRender() {
                 invoiceActionsHtml += `
                     <button type="button" class="btn-outline-sm" style="background:#fef2f2; color:#dc2626; border-color:#fecaca; padding:7px 13px; border-radius:8px; font-weight:700; display:inline-flex; align-items:center; gap:6px;" onclick="openCancelInvoiceModal('${group.maHoaDon}', ${soTranDaCoc})">
                         <i class="fa-solid fa-ban"></i> Hủy cả hóa đơn (${soTranDaCoc} trận)
+                    </button>
+                `;
+            }
+            if (isCollapsedDefault) {
+                invoiceActionsHtml += `
+                    <button type="button" class="btn-outline-sm" style="background:#ffffff; color:#475569; border-color:#cbd5e1; padding:7px 12px; border-radius:8px; font-weight:600; display:inline-flex; align-items:center; gap:6px;" onclick="toggleInvoiceBody('${bodyId}', this, ${allInvoiceMatches.length})">
+                        <i class="fa-solid fa-chevron-down"></i> Xem chi tiết (${allInvoiceMatches.length} trận)
                     </button>
                 `;
             }
@@ -3694,12 +3817,13 @@ function applyBookingFiltersAndRender() {
             cardsHtml += '</div>';
 
             html += `
-                <div style="background: #ffffff; border: 1.5px solid #cbd5e1; border-left: 5px solid var(--primary); border-radius: 16px; padding: 20px; margin-bottom: 22px; box-shadow: var(--shadow-sm);">
-                    <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; padding-bottom: 14px; border-bottom: 1px dashed #cbd5e1;">
+                <div style="background: ${visual.bg}; opacity: ${visual.opacity}; border: 1.5px solid #cbd5e1; border-left: 5px solid ${visual.borderLeft}; border-radius: 16px; padding: 20px; margin-bottom: 20px; box-shadow: var(--shadow-sm);">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; ${isCollapsedDefault ? '' : 'padding-bottom: 14px; border-bottom: 1px dashed #cbd5e1;'}">
                         <div>
-                            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px;">
-                                <span style="font-size: 1.1rem; font-weight: 800; color: #0f172a;"><i class="fa-solid fa-file-invoice-dollar" style="color: var(--primary); margin-right: 6px;"></i>Hóa đơn đặt sân: <span style="font-family: monospace; color: var(--primary);">${maHDDisplay}</span></span>
+                            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+                                <span style="font-size: 1.08rem; font-weight: 800; color: #0f172a;"><i class="fa-solid fa-file-invoice-dollar" style="color: ${visual.borderLeft}; margin-right: 6px;"></i>Hóa đơn đặt sân: <span style="font-family: monospace; color: ${visual.borderLeft};">${maHDDisplay}</span></span>
                                 ${renderBadge(trangThaiHD)}
+                                ${justBookedBadge}
                                 <span style="font-size: 0.8rem; color: #64748b;"><i class="fa-regular fa-clock"></i> Lập lúc: ${ngayTaoStr}</span>
                             </div>
                             <div style="display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.88rem; color: #475569;">
@@ -3715,12 +3839,16 @@ function applyBookingFiltersAndRender() {
                             ${invoiceActionsHtml}
                         </div>
                     </div>
-                    ${cardsHtml}
+                    <div id="${bodyId}" style="display: ${isCollapsedDefault ? 'none' : 'block'};">
+                        ${cardsHtml}
+                    </div>
                 </div>
             `;
         });
-    } 
-    // LUỒNG 2: TAB GIẢI ĐẤU (GOM NHÓM TRƯỚC, LỌC THEO TRẠNG THÁI HÓA ĐƠN ĐẶT SÂN)
+    }
+    // =========================================================
+    // LUỒNG 2: TAB GIẢI ĐẤU
+    // =========================================================
     else {
         const giaiDauMap = {};
 
@@ -3741,32 +3869,31 @@ function applyBookingFiltersAndRender() {
                     totalCoc: 0,
                     totalTienSanGoc: 0,
                     totalCocKhongDen: 0,
-                    canCancel: true 
+                    canCancel: true
                 };
             }
-            if (!giaiDauMap[idGiai].maHoaDon && item.MaHoaDonDatSan) {
-                giaiDauMap[idGiai].maHoaDon = item.MaHoaDonDatSan;
-            }
-            if (!giaiDauMap[idGiai].hoaDonObj && (item.hoa_don_dat_san || item.hoaDonDatSan)) {
-                giaiDauMap[idGiai].hoaDonObj = item.hoa_don_dat_san || item.hoaDonDatSan;
-            }
+            if (!giaiDauMap[idGiai].maHoaDon && item.MaHoaDonDatSan) giaiDauMap[idGiai].maHoaDon = item.MaHoaDonDatSan;
+            if (!giaiDauMap[idGiai].hoaDonObj && (item.hoa_don_dat_san || item.hoaDonDatSan)) giaiDauMap[idGiai].hoaDonObj = item.hoa_don_dat_san || item.hoaDonDatSan;
             giaiDauMap[idGiai].matches.push(item);
             giaiDauMap[idGiai].totalCoc += Number(item.TienCoc || 0);
 
-            // Chỉ cộng vào tổng tiền sân gốc đối với các trận Đã cọc hoặc Hoàn thành; trận Không đến chỉ tính tiền cọc
-            if (item.TrangThai === 'DaCoc' || item.TrangThai === 'HoanThanh') {
-                giaiDauMap[idGiai].totalTienSanGoc += Number(item.TongTien || 0);
-            } else if (item.TrangThai === 'KhongDen') {
-                giaiDauMap[idGiai].totalCocKhongDen += Number(item.TienCoc || 0);
-            }
+            if (item.TrangThai === 'DaCoc' || item.TrangThai === 'HoanThanh') giaiDauMap[idGiai].totalTienSanGoc += Number(item.TongTien || 0);
+            else if (item.TrangThai === 'KhongDen') giaiDauMap[idGiai].totalCocKhongDen += Number(item.TienCoc || 0);
 
             if (item.TrangThai !== 'DaCoc') giaiDauMap[idGiai].canCancel = false;
         });
 
-        const validTournaments = Object.values(giaiDauMap).filter(gd => {
-            const trangThaiHD = gd.hoaDonObj?.TrangThai || (gd.matches.some(m => m.TrangThai === 'DaCoc') ? 'DaCoc' : gd.matches[0]?.TrangThai);
-            const matchStatus = currentBookingStatus === 'All' || trangThaiHD === currentBookingStatus;
+        const allTournaments = Object.values(giaiDauMap).map(gd => {
+            gd.trangThaiHD = gd.hoaDonObj?.TrangThai || (gd.matches.some(m => m.TrangThai === 'DaCoc') ? 'DaCoc' : gd.matches[0]?.TrangThai);
+            gd._createdMs = getCreatedTimeMs(gd.hoaDonObj, gd.matches);
+            gd._earliestMatchMs = getEarliestActiveMatchMs(gd.matches);
+            return gd;
+        });
 
+        renderStatusPills(allTournaments);
+
+        const validTournaments = sortInvoiceGroups(allTournaments.filter(gd => {
+            const matchStatus = currentBookingStatus === 'All' || gd.trangThaiHD === currentBookingStatus;
             const matchSearch = currentBookingSearch === '' || gd.matches.some(item => {
                 const sanBong = item.san_bong ? item.san_bong.TenSan.toLowerCase() : '';
                 const cumSan = (item.san_bong && item.san_bong.cum_san) ? item.san_bong.cum_san.TenCumSan.toLowerCase() : '';
@@ -3774,44 +3901,47 @@ function applyBookingFiltersAndRender() {
                 const maHD = String(item.MaHoaDonDatSan || '').toLowerCase();
                 return sanBong.includes(currentBookingSearch) || cumSan.includes(currentBookingSearch) || tenGiai.includes(currentBookingSearch) || maHD.includes(currentBookingSearch);
             });
-
             const matchDate = !currentBookingDate || (gd.ngayBatDau && gd.ngayKetThuc && currentBookingDate >= gd.ngayBatDau && currentBookingDate <= gd.ngayKetThuc);
-
             return matchStatus && matchSearch && matchDate;
-        });
+        }));
 
         if (validTournaments.length === 0) {
             container.innerHTML = `<div class="schedule-container" style="padding: 50px 20px; text-align: center; background: white; border-radius: 16px; border: 1px dashed #cbd5e1;"><i class="fa-regular fa-calendar-xmark" style="font-size: 3rem; color: #cbd5e1; margin-bottom: 14px;"></i><p style="color: var(--text-muted); font-size: 1rem; font-weight: 500;">Không tìm thấy lịch đặt giải đấu nào.</p></div>`;
             return;
         }
 
-        validTournaments.forEach(gd => {
+        validTournaments.forEach((gd, idx) => {
             let actionTourHtml = '';
             let cardClick = '';
             let cursorStyle = 'default';
 
-            const thoiGianGiaiDau = (gd.ngayBatDau && gd.ngayKetThuc) 
+            const trangThaiHDTour = gd.trangThaiHD;
+            const visual = getInvoiceVisualStyle(trangThaiHDTour, true);
+            const isCollapsedDefault = (trangThaiHDTour === 'DaHuy' || trangThaiHDTour === 'KhongDen');
+            const bodyId = `inv-body-gd-${idx}`;
+
+            const thoiGianGiaiDau = (gd.ngayBatDau && gd.ngayKetThuc)
                 ? `Thời gian diễn ra: <strong style="color: #0f172a;">${formatDate(gd.ngayBatDau)} - ${formatDate(gd.ngayKetThuc)}</strong>`
                 : 'Thời gian: Đang cập nhật';
 
             const firstMatch = gd.matches[0];
             const trangThaiGiaiDauGoc = firstMatch && firstMatch.giai_dau ? firstMatch.giai_dau.TrangThai : '';
-
-            const isTourCompleted = (trangThaiGiaiDauGoc === 'HoanThanh') || 
-                (gd.matches.length > 0 && gd.matches.every(m => m.TrangThai !== 'DaCoc') && gd.matches.some(m => m.TrangThai === 'HoanThanh'));
+            const isTourCompleted = (trangThaiGiaiDauGoc === 'HoanThanh') || (gd.matches.length > 0 && gd.matches.every(m => m.TrangThai !== 'DaCoc') && gd.matches.some(m => m.TrangThai === 'HoanThanh'));
 
             const matchedWithReview = gd.matches.find(m => m.danh_gia || m.danhGia);
             const existingTourReview = matchedWithReview ? (matchedWithReview.danh_gia || matchedWithReview.danhGia) : null;
             const representativeMatch = gd.matches.find(m => m.TrangThai === 'HoanThanh') || firstMatch;
 
-            const trangThaiHDTour = gd.hoaDonObj?.TrangThai || (gd.matches.some(m => m.TrangThai === 'DaCoc') ? 'DaCoc' : gd.matches[0]?.TrangThai);
-
             const btnExportInvoiceTour = (gd.maHoaDon && trangThaiHDTour === 'HoanThanh')
                 ? `<button type="button" class="btn-outline-sm" style="background:#eff6ff; color:#2563eb; border-color:#bfdbfe; padding:7px 13px; border-radius:8px; font-weight:700;" onclick="event.stopPropagation(); printCustomerBookingInvoice('${gd.maHoaDon}')"><i class="fa-solid fa-print"></i> Xuất hóa đơn</button>`
                 : '';
 
+            const btnCollapseTour = isCollapsedDefault
+                ? `<button type="button" class="btn-outline-sm" style="background:#ffffff; color:#475569; border-color:#cbd5e1; padding:7px 12px; border-radius:8px; font-weight:600; display:inline-flex; align-items:center; gap:6px;" onclick="event.stopPropagation(); toggleInvoiceBody('${bodyId}', this, ${gd.matches.length})"><i class="fa-solid fa-chevron-down"></i> Xem chi tiết (${gd.matches.length} trận)</button>`
+                : '';
+
             if (gd.canCancel) {
-                actionTourHtml = `<div style="display:flex; gap:8px; flex-wrap:wrap;">${btnExportInvoiceTour}<button class="btn-cancel-tour" onclick="event.stopPropagation(); openCancelTourModal('${gd.idGiaiDau}')"><i class="fa-solid fa-ban"></i><span>Hủy toàn bộ giải</span></button></div>`;
+                actionTourHtml = `<div style="display:flex; gap:8px; flex-wrap:wrap;">${btnExportInvoiceTour}<button class="btn-cancel-tour" onclick="event.stopPropagation(); openCancelTourModal('${gd.idGiaiDau}')"><i class="fa-solid fa-ban"></i><span>Hủy toàn bộ giải</span></button>${btnCollapseTour}</div>`;
                 cardClick = `onclick="openTicketModal('giai_dau', '${gd.idGiaiDau}')" title="Nhấn vào để xem Vé Tổng Giải Đấu"`;
                 cursorStyle = 'pointer';
             } else if (existingTourReview) {
@@ -3823,6 +3953,7 @@ function applyBookingFiltersAndRender() {
                             <span style="color: #15803d; font-weight: 700;"><i class="fa-solid fa-circle-check"></i> Đã đánh giá</span>
                             <span style="color: #f59e0b; font-weight: 800; letter-spacing: 1px;">${starsHtml} (${existingTourReview.SoSao}/5)</span>
                         </div>
+                        ${btnCollapseTour}
                     </div>
                 `;
             } else if (isTourCompleted && representativeMatch) {
@@ -3835,13 +3966,16 @@ function applyBookingFiltersAndRender() {
                         <button type="button" class="btn-primary" style="padding: 9px 16px; border-radius: 10px; background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); border: none; color: #fff; font-weight: 700; font-size: 0.88rem; display: inline-flex; align-items: center; gap: 8px; cursor: pointer;" onclick="event.stopPropagation(); openCustomerReviewModal('${representativeMatch.ID}', '${safeCumSan}', '${safeTenGiai}', '${rangeDateStr}')">
                             <i class="fa-solid fa-star"></i> Đánh giá cụm sân
                         </button>
+                        ${btnCollapseTour}
                     </div>
                 `;
             } else {
-                actionTourHtml = `<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">${btnExportInvoiceTour}<div class="cancel-tour-disabled"><i class="fa-solid fa-lock"></i><span>Không thể hủy tự động</span></div></div>`;
+                actionTourHtml = `<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">${btnExportInvoiceTour}${btnCollapseTour}</div>`;
             }
 
-            const statusBadgeHtml = `<span style="margin-left: 10px;">${renderBadge(trangThaiHDTour)}</span>`;
+            const justBookedBadge = isJustBooked(gd.hoaDonObj?.NgayTao, trangThaiHDTour)
+                ? `<span style="padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 800; background: #4338ca; color: #fff; margin-left: 8px;">Mới đặt</span>`
+                : '';
 
             const hdTour = gd.hoaDonObj;
             const thueVATHDTour = hdTour ? Number(hdTour.ThueVAT || 0) : Math.floor((gd.totalTienSanGoc * 0.08) / 1000) * 1000;
@@ -3849,6 +3983,9 @@ function applyBookingFiltersAndRender() {
             const conLaiHDTour = (trangThaiHDTour === 'DaHuy') ? 0 : Math.max(0, tongTienHDTour - gd.totalCoc);
 
             gd.matches.sort((a, b) => {
+                const pA = STATUS_PRIORITY[a.TrangThai] || 99;
+                const pB = STATUS_PRIORITY[b.TrangThai] || 99;
+                if (pA !== pB) return pA - pB;
                 const timeA = new Date(a.NgayDa + 'T' + (a.khung_gio ? a.khung_gio.GioBatDau : '00:00:00')).getTime();
                 const timeB = new Date(b.NgayDa + 'T' + (b.khung_gio ? b.khung_gio.GioBatDau : '00:00:00')).getTime();
                 return timeA - timeB;
@@ -3863,7 +4000,7 @@ function applyBookingFiltersAndRender() {
                 const rescheduleBtnHtml = m.TrangThai === 'DaCoc'
                     ? `<button type="button" class="btn-outline-sm" style="background:#eff6ff; color:#2563eb; border-color:#bfdbfe; padding:5px 10px; border-radius:8px; font-size:0.8rem; font-weight:700; white-space:nowrap;" onclick="event.stopPropagation(); openCustomerRescheduleModal('${m.ID}')"><i class="fa-solid fa-calendar-day"></i> Dời lịch</button>`
                     : `<span style="font-size:0.8rem; color:#94a3b8;">-</span>`;
-                
+
                 rowsHtml += `
                 <tr class="${rowClass}" style="${displayStyle}">
                     <td style="text-align: center;"><strong>${m.san_bong ? m.san_bong.TenSan : ''}</strong><br><span style="font-size: 0.8rem; color: var(--text-muted);">${m.san_bong && m.san_bong.cum_san ? m.san_bong.cum_san.TenCumSan : ''}</span></td>
@@ -3889,13 +4026,14 @@ function applyBookingFiltersAndRender() {
             }
 
             html += `
-                <div class="booking-item-card" ${cardClick} style="cursor: ${cursorStyle}; border-left: 5px solid #4338ca; padding: 22px; margin-bottom: 24px;">
-                    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 18px; border-bottom: 1px dashed var(--border); padding-bottom: 16px; flex-wrap: wrap; gap: 14px;">
+                <div class="booking-item-card" ${cardClick} style="cursor: ${cursorStyle}; background: ${visual.bg}; opacity: ${visual.opacity}; border-left: 5px solid ${visual.borderLeft}; padding: 22px; margin-bottom: 20px;">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; ${isCollapsedDefault ? '' : 'margin-bottom: 18px; border-bottom: 1px dashed var(--border); padding-bottom: 16px;'} flex-wrap: wrap; gap: 14px;">
                         <div>
-                            <h3 style="margin: 0 0 8px 0; font-size: 1.25rem; font-weight: 800; color: #312e81; display: flex; align-items: center; flex-wrap: wrap;">
-                                <i class="fa-solid fa-trophy" style="margin-right: 8px; color: #4338ca;"></i> Giải đấu: ${gd.tenGiaiDau}
+                            <h3 style="margin: 0 0 8px 0; font-size: 1.2rem; font-weight: 800; color: #312e81; display: flex; align-items: center; flex-wrap: wrap;">
+                                <i class="fa-solid fa-trophy" style="margin-right: 8px; color: ${visual.borderLeft};"></i> Giải đấu: ${gd.tenGiaiDau}
                                 ${gd.maHoaDon ? `<span style="font-family:monospace; font-size:0.85rem; background:#eef2ff; color:#4338ca; padding:3px 9px; border-radius:6px; margin-left:8px;">HĐ #${gd.maHoaDon}</span>` : ''}
-                                ${statusBadgeHtml}
+                                <span style="margin-left: 10px;">${renderBadge(trangThaiHDTour)}</span>
+                                ${justBookedBadge}
                             </h3>
                             <div style="display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.88rem; color: var(--text-muted); margin-top: 6px;">
                                 <span><i class="fa-solid fa-location-dot" style="color: var(--primary);"></i> <strong style="color: var(--text-dark);">${gd.cumSan}</strong></span>
@@ -3911,25 +4049,27 @@ function applyBookingFiltersAndRender() {
                         </div>
                         ${actionTourHtml}
                     </div>
-                    
-                    <div class="table-responsive" style="border: 1px solid var(--border); border-radius: 12px; overflow: hidden;">
-                        <table class="admin-table" style="font-size: 0.9rem; margin: 0; min-width: 100%; border: none;">
-                            <thead style="background: #f8fafc;">
-                                <tr>
-                                    <th style="text-align: center;">Sân bóng</th>
-                                    <th style="text-align: center;">Ngày đá</th>
-                                    <th style="text-align: center;">Khung giờ</th>
-                                    <th style="text-align: center;">Đơn giá</th>
-                                    <th style="text-align: center;">Tiền cọc</th>
-                                    <th style="text-align: center;">Trạng thái</th>
-                                    <th style="text-align: center;">Thao tác</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                ${rowsHtml}
-                            </tbody>
-                        </table>
-                        ${toggleBtnHtml}
+
+                    <div id="${bodyId}" style="display: ${isCollapsedDefault ? 'none' : 'block'}; margin-top: ${isCollapsedDefault ? '14px' : '0'};">
+                        <div class="table-responsive" style="border: 1px solid var(--border); border-radius: 12px; overflow: hidden;">
+                            <table class="admin-table" style="font-size: 0.9rem; margin: 0; min-width: 100%; border: none;">
+                                <thead style="background: #f8fafc;">
+                                    <tr>
+                                        <th style="text-align: center;">Sân bóng</th>
+                                        <th style="text-align: center;">Ngày đá</th>
+                                        <th style="text-align: center;">Khung giờ</th>
+                                        <th style="text-align: center;">Đơn giá</th>
+                                        <th style="text-align: center;">Tiền cọc</th>
+                                        <th style="text-align: center;">Trạng thái</th>
+                                        <th style="text-align: center;">Thao tác</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    ${rowsHtml}
+                                </tbody>
+                            </table>
+                            ${toggleBtnHtml}
+                        </div>
                     </div>
                 </div>
             `;
