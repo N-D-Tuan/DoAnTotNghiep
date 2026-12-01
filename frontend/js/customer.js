@@ -37,6 +37,14 @@ let currentBookingDate = '';
 let currentBookingStatus = 'All';
 let currentBookingTab = 'phong_trao';
 let currentBookingSort = 'newest';
+let allMyTournamentsReqData = [];
+let allMyUrgentCancelsData = [];
+let currentReqTab = 'giai_dau';
+let currentReqSearch = '';
+let currentReqDate = '';
+let currentReqStatus = 'All';
+let currentReqType = 'All';
+let currentReqSort = 'newest';
 let currentBookingPurpose = sessionStorage.getItem('dn_football_booking_purpose') || 'normal';
 let availablePromotions = [];
 let selectedPromotion = null;
@@ -170,99 +178,29 @@ async function syncUserBookings() {
 // ĐỒNG BỘ YÊU CẦU GIẢI ĐẤU NGẦM (REAL-TIME KHÔNG CHỚP TRANG)
 // ======================================================
 async function syncUserTournaments() {
-    const container = document.getElementById('requests-content-body');
-    if (!container) return;
-
-    let isGiaiDauTab = false;
-    document.querySelectorAll('button[onclick^="renderRequests"]').forEach(btn => {
-        if (btn.getAttribute('onclick').includes('giai_dau') && btn.style.background && btn.style.background.includes('var(--primary)')) {
-            isGiaiDauTab = true;
-        }
-    });
-
-    if (!isGiaiDauTab) return;
-
-    // Gọi lại renderRequests('giai_dau') để đồng bộ 100% giao diện card và trạng thái mới
-    await renderRequests('giai_dau');
+    if (!document.getElementById('requests-content-body') || currentReqTab !== 'giai_dau') return;
+    try {
+        const response = await fetch(`${API_BASE_URL}/giai-dau/cua-toi`);
+        if (!response.ok) return;
+        const res = await response.json();
+        allMyTournamentsReqData = res.data || [];
+        applyRequestFiltersAndRender();
+    } catch (error) {
+        console.error("Lỗi đồng bộ yêu cầu giải đấu ngầm:", error);
+    }
 }
 
 // ======================================================
 // ĐỒNG BỘ YÊU CẦU HỦY GẤP NGẦM (REAL-TIME KHÔNG CHỚP TRANG)
 // ======================================================
 async function syncUserUrgentCancels() {
-    // 1. Chỉ chạy ngầm nếu đang mở giao diện Các yêu cầu
-    const container = document.getElementById('requests-content-body');
-    if (!container) return;
-
-    // 2. Dò xem khách có đang đứng ở đúng Tab "Hủy sân gấp" hay không
-    let isHuySanTab = false;
-    document.querySelectorAll('button[onclick^="renderRequests"]').forEach(btn => {
-        if (btn.style.borderBottom && btn.style.borderBottom.includes('solid') && btn.getAttribute('onclick').includes('huy_san')) {
-            isHuySanTab = true;
-        }
-    });
-
-    if (!isHuySanTab) return;
-
+    if (!document.getElementById('requests-content-body') || currentReqTab !== 'huy_san') return;
     try {
         const response = await fetch(`${API_BASE_URL}/yeu-cau-huy-gap/cua-toi`);
         if (!response.ok) return;
-        
         const res = await response.json();
-        const list = res.data || [];
-
-        // 3. Bắt đầu vẽ lại ruột HTML
-        if (list.length === 0) {
-            container.innerHTML = `<div style="padding: 40px;"><i class="fa-regular fa-calendar-xmark" style="font-size: 3rem; color: var(--border); margin-bottom: 16px;"></i><p style="color: var(--text-muted); font-size: 1.05rem;">Bạn chưa có yêu cầu hủy sân gấp nào.</p></div>`;
-        } else {
-            let html = `<div style="display: flex; flex-direction: column; gap: 12px; max-height: 480px; overflow-y: auto; padding-right: 8px; text-align: left;">`;
-            list.forEach(item => {
-                let badgeColor = '#b45309', badgeBg = '#fef3c7', statusText = 'Chờ duyệt';
-                if(item.TrangThai === 'DaDuyet') { badgeColor = '#047857'; badgeBg = '#d1fae5'; statusText = 'Đã duyệt'; }
-                if(item.TrangThai === 'TuChoi') { badgeColor = '#b91c1c'; badgeBg = '#fee2e2'; statusText = 'Từ chối'; }
-
-                const sanBong = item.dat_san && item.dat_san.san_bong ? item.dat_san.san_bong.TenSan : 'Sân không xác định';
-                const cumSan = item.dat_san && item.dat_san.san_bong && item.dat_san.san_bong.cum_san ? item.dat_san.san_bong.cum_san.TenCumSan : '';
-                const khungGio = item.dat_san && item.dat_san.khung_gio ? `${item.dat_san.khung_gio.GioBatDau.substring(0,5)} - ${item.dat_san.khung_gio.GioKetThuc.substring(0,5)}` : '';
-                
-                // Format ngày
-                let dateStr = '';
-                if (item.dat_san && item.dat_san.NgayDa) {
-                    const parts = item.dat_san.NgayDa.split('-');
-                    dateStr = `${parts[2]}/${parts[1]}/${parts[0]}`;
-                }
-                
-                const isGiaiDau = item.dat_san && item.dat_san.ID_GiaiDau != null;
-                const loaiTag = isGiaiDau ? `<span style="font-size: 0.7rem; background: #e0e7ff; color: #4338ca; padding: 2px 6px; border-radius: 4px; margin-left: 8px;"><i class="fa-solid fa-trophy"></i> Giải đấu</span>` : `<span style="font-size: 0.7rem; background: #f1f5f9; color: #475569; padding: 2px 6px; border-radius: 4px; margin-left: 8px;">Phong trào</span>`;
-
-                let rejectReasonHtml = '';
-                if (item.TrangThai === 'TuChoi' && item.LyDoHuy) {
-                    rejectReasonHtml = `
-                        <div style="margin-top: 8px; padding: 8px 12px; font-size: 0.85rem; color: #b91c1c; background: #fef2f2; border-radius: 6px; border: 1px dashed #fca5a5;">
-                            <i class="fa-solid fa-circle-exclamation"></i> Lý do từ chối: <strong>${item.LyDoHuy}</strong>
-                        </div>
-                    `;
-                }
-
-                html += `
-                    <div style="border: 1px solid var(--border); border-radius: 8px; padding: 16px; background: #fff; display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px;">
-                        <div>
-                            <h4 style="margin: 0 0 8px 0; color: var(--text-dark); font-size: 1.1rem;">Sân: ${sanBong} ${loaiTag}</h4>
-                            <p style="margin: 0 0 6px 0; font-size: 0.9rem; color: var(--text-muted);"><i class="fa-solid fa-location-dot"></i> Cụm sân: ${cumSan}</p>
-                            <p style="margin: 0 0 6px 0; font-size: 0.9rem; color: var(--text-muted);"><i class="fa-regular fa-clock"></i> Lịch đá: <strong style="color: var(--primary);">${khungGio}</strong> ngày <strong>${dateStr}</strong></p>
-                            <p style="margin: 0 0 6px 0; font-size: 0.9rem; color: var(--text-muted);">Lý do: <span style="font-style: italic;">"${item.NoiDung}"</span></p>
-                            <p style="margin: 0; font-size: 0.8rem; color: #94a3b8;">Ngày gửi: ${item.NgayTao ? item.NgayTao.substring(0, 16).replace('T', ' ') : ''}</p>
-                            ${rejectReasonHtml}
-                        </div>
-                        <div>
-                            <span style="padding: 6px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; background: ${badgeBg}; color: ${badgeColor};">${statusText}</span>
-                        </div>
-                    </div>
-                `;
-            });
-            html += `</div>`;
-            container.innerHTML = html;
-        }
+        allMyUrgentCancelsData = res.data || [];
+        applyRequestFiltersAndRender();
     } catch (error) {
         console.error("Lỗi đồng bộ hủy sân gấp ngầm:", error);
     }
@@ -3372,10 +3310,13 @@ async function renderMyBookings() {
                             <input type="text" id="search-booking" class="form-control" placeholder="Tìm mã HĐ, tên sân, cụm sân, giải đấu..." style="padding-left: 40px; height: 42px; background: #f8fafc;" oninput="handleBookingSearch(this.value)" value="${currentBookingSearch}">
                         </div>
                         <input type="date" id="filter-booking-date" class="form-control" style="width: 160px; height: 42px; background: #f8fafc; cursor: pointer;" onchange="handleBookingDate(this.value)" value="${currentBookingDate}" title="Lọc theo ngày đá">
-                        <select id="sort-booking" class="form-control" style="width: auto; min-width: 240px; height: 42px; padding: 0 34px 0 12px; background: #f8fafc; font-weight: 600; color: #334155; cursor: pointer;" onchange="handleBookingSort(this.value)">
-                            <option value="newest" ${currentBookingSort === 'newest' ? 'selected' : ''}>Sắp xếp: Mới đặt nhất</option>
-                            <option value="upcoming" ${currentBookingSort === 'upcoming' ? 'selected' : ''}>Sắp xếp: Gần giờ đá nhất</option>
-                        </select>
+                        <div class="form-control" style="width: auto; height: 42px; padding: 0 10px 0 12px; background: #f8fafc; display: inline-flex; align-items: center; gap: 4px;">
+                            <span style="color: #64748b; font-size: 0.88rem; font-weight: 500; white-space: nowrap;">Sắp xếp:</span>
+                            <select id="sort-booking" style="border: none; background: transparent; outline: none; font-weight: 700; color: #334155; cursor: pointer; font-size: 0.9rem; padding-right: 4px;" onchange="handleBookingSort(this.value)">
+                                <option value="newest" ${currentBookingSort === 'newest' ? 'selected' : ''}>Mới đặt nhất</option>
+                                <option value="upcoming" ${currentBookingSort === 'upcoming' ? 'selected' : ''}>Gần giờ đá nhất</option>
+                            </select>
+                        </div>
                     </div>
 
                     <!-- Hàng 2: Thanh nút lọc nhanh trạng thái kèm số lượng -->
@@ -4685,9 +4626,40 @@ async function executeChangePassword() {
 async function renderRequests(activeTab = 'giai_dau') {
     updateActiveNav('renderRequests');
     currentClusterId = null;
+    currentReqTab = activeTab;
+
+    // Reset bộ lọc khi chuyển tab
+    currentReqSearch = '';
+    currentReqDate = '';
+    currentReqStatus = 'All';
+    currentReqType = 'All';
+    currentReqSort = 'newest';
 
     const activeStyle = "padding: 10px 20px; border-radius: 10px; background: var(--primary); color: #ffffff; font-weight: 700; font-size: 0.9rem; border: none; cursor: pointer; box-shadow: 0 2px 6px rgba(22, 163, 74, 0.25); transition: all 0.2s;";
     const inactiveStyle = "padding: 10px 20px; border-radius: 10px; color: #475569; background: transparent; font-weight: 600; font-size: 0.9rem; border: none; cursor: pointer; transition: all 0.2s;";
+
+    const searchPlaceholder = activeTab === 'giai_dau'
+        ? 'Tìm tên giải đấu, cụm sân...'
+        : 'Tìm tên sân, cụm sân, lý do hủy...';
+
+    const dateTitle = activeTab === 'giai_dau' ? 'Lọc theo ngày nộp đơn' : 'Lọc theo ngày gửi yêu cầu';
+
+    const typeFilterHtml = activeTab === 'huy_san' ? `
+        <select id="filter-req-type" class="form-control" style="width: auto; min-width: 175px; height: 42px; padding: 0 32px 0 12px; background: #f8fafc; font-weight: 600; color: #334155; cursor: pointer;" onchange="handleReqType(this.value)">
+            <option value="All">Tất cả loại hình</option>
+            <option value="phong_trao">Đá phong trào</option>
+            <option value="giai_dau">Giải đấu</option>
+        </select>
+    ` : '';
+
+    const sortOptionsHtml = activeTab === 'giai_dau' ? `
+        <option value="newest">Mới gửi nhất</option>
+        <option value="oldest">Cũ nhất</option>
+        <option value="upcoming">Gần ngày khai mạc</option>
+    ` : `
+        <option value="newest">Mới gửi nhất</option>
+        <option value="oldest">Cũ nhất</option>
+    `;
 
     appContent.innerHTML = `
         <div class="page-header" style="padding: 22px 28px; border-radius: 18px; background: linear-gradient(135deg, #ffffff 0%, #f0fdf4 100%); border: 1px solid #bbf7d0; border-left: 5px solid var(--primary); box-shadow: var(--shadow-sm); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 22px;">
@@ -4705,9 +4677,28 @@ async function renderRequests(activeTab = 'giai_dau') {
             </div>
         </div>
 
-        <div style="display: inline-flex; gap: 8px; margin-bottom: 20px; background: #dceee3; padding: 5px; border-radius: 12px; border: 1px solid #c3dfd0;">
+        <div style="display: inline-flex; gap: 8px; margin-bottom: 18px; background: #dceee3; padding: 5px; border-radius: 12px; border: 1px solid #c3dfd0;">
             <button style="${activeTab === 'giai_dau' ? activeStyle : inactiveStyle}" onclick="renderRequests('giai_dau')"><i class="fa-solid fa-trophy" style="margin-right: 6px;"></i>Yêu cầu Giải đấu</button>
             <button style="${activeTab === 'huy_san' ? activeStyle : inactiveStyle}" onclick="renderRequests('huy_san')"><i class="fa-solid fa-calendar-xmark" style="margin-right: 6px;"></i>Yêu cầu Hủy sân gấp</button>
+        </div>
+
+        <!-- KHỐI BỘ LỌC ĐỒNG BỘ VỚI LỊCH SỬ ĐẶT SÂN -->
+        <div style="background: #ffffff; padding: 14px; border-radius: 14px; border: 1px solid var(--border); box-shadow: var(--shadow-sm); margin-bottom: 18px;">
+            <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+                <div style="flex: 1; min-width: 220px; position: relative;">
+                    <i class="fa-solid fa-magnifying-glass" style="position: absolute; left: 15px; top: 50%; transform: translateY(-50%); color: var(--text-muted);"></i>
+                    <input type="text" id="search-req" class="form-control" placeholder="${searchPlaceholder}" style="padding-left: 40px; height: 42px; background: #f8fafc;" oninput="handleReqSearch(this.value)">
+                </div>
+                <input type="date" id="filter-req-date" class="form-control" style="width: 165px; height: 42px; background: #f8fafc; cursor: pointer;" onchange="handleReqDate(this.value)" title="${dateTitle}">
+                ${typeFilterHtml}
+                <div class="form-control" style="width: auto; height: 42px; padding: 0 10px 0 12px; background: #f8fafc; display: inline-flex; align-items: center; gap: 4px;">
+                    <span style="color: #64748b; font-size: 0.88rem; font-weight: 500; white-space: nowrap;">Sắp xếp:</span>
+                    <select id="sort-req" style="border: none; background: transparent; outline: none; font-weight: 700; color: #334155; cursor: pointer; font-size: 0.9rem; padding-right: 4px;" onchange="handleReqSort(this.value)">
+                        ${sortOptionsHtml}
+                    </select>
+                </div>
+            </div>
+            <div id="req-status-pills" style="display: flex; gap: 8px; flex-wrap: wrap; padding-top: 10px; border-top: 1px dashed #e2e8f0;"></div>
         </div>
 
         <div id="requests-content-body" class="schedule-container" style="padding: 24px; text-align: center; background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(8px); border-radius: 16px; box-shadow: var(--shadow-sm); border: 1px solid var(--border); margin-top: 0;">
@@ -4715,168 +4706,286 @@ async function renderRequests(activeTab = 'giai_dau') {
         </div>
     `;
 
-    const container = document.getElementById('requests-content-body');
-
-    if (activeTab === 'giai_dau') {
-        try {
+    try {
+        if (activeTab === 'giai_dau') {
             const response = await fetch(`${API_BASE_URL}/giai-dau/cua-toi`);
             if (!response.ok) throw new Error('API chưa sẵn sàng');
-            
             const res = await response.json();
-            const list = res.data || [];
-
-            if (list.length === 0) {
-                container.innerHTML = `
-                    <div style="padding: 50px 20px;">
-                        <i class="fa-regular fa-folder-open" style="font-size: 3.2rem; color: #cbd5e1; margin-bottom: 14px;"></i>
-                        <p style="color: var(--text-muted); font-size: 1rem; font-weight: 500;">Bạn chưa gửi yêu cầu tổ chức giải đấu nào.</p>
-                    </div>`;
-            } else {
-                let html = `<div style="display: flex; flex-direction: column; gap: 14px; max-height: 520px; overflow-y: auto; padding-right: 6px; text-align: left;">`;
-                
-                list.forEach(item => {
-                    const soTranDaDat = Number(item.so_tran_da_dat ?? 0);
-                    const effectiveStatus = (item.TrangThai === 'HetHan')
-                        ? (soTranDaDat > 0 ? 'DaDatLich' : 'QuaHanKhongDat')
-                        : item.TrangThai;
-
-                    const statusTextMap = {
-                        'ChoDuyet': 'Chờ duyệt',
-                        'DaDuyet': 'Đã duyệt (Chờ đặt sân)',
-                        'DaDatLich': soTranDaDat > 0 ? `Đã chốt lịch (${soTranDaDat} trận)` : 'Đã chốt lịch sân',
-                        'QuaHanKhongDat': 'Hết hạn (Không đặt sân)',
-                        'TuChoi': 'Từ chối',
-                        'HoanThanh': 'Hoàn thành',
-                        'DaHuy': 'Đã hủy'
-                    };
-                    const viStatus = statusTextMap[effectiveStatus] || item.TrangThai;
-
-                    let badgeColor = '#475569', badgeBg = '#f1f5f9', borderLeftColor = '#cbd5e1'; 
-                    if (effectiveStatus === 'DaDuyet') { badgeColor = '#047857'; badgeBg = '#d1fae5'; borderLeftColor = '#10b981'; }
-                    else if (effectiveStatus === 'DaDatLich') { badgeColor = '#0369a1'; badgeBg = '#e0f2fe'; borderLeftColor = '#0284c7'; }
-                    else if (effectiveStatus === 'QuaHanKhongDat') { badgeColor = '#64748b'; badgeBg = '#f1f5f9'; borderLeftColor = '#94a3b8'; }
-                    else if (effectiveStatus === 'TuChoi' || effectiveStatus === 'DaHuy') { badgeColor = '#b91c1c'; badgeBg = '#fee2e2'; borderLeftColor = '#ef4444'; }
-                    else if (effectiveStatus === 'ChoDuyet') { badgeColor = '#b45309'; badgeBg = '#fef3c7'; borderLeftColor = '#f59e0b'; }
-                    else if (effectiveStatus === 'HoanThanh') { badgeColor = '#1d4ed8'; badgeBg = '#dbeafe'; borderLeftColor = '#3b82f6'; }
-
-                    let approvalInfoHtml = '';
-                    if (effectiveStatus === 'DaDuyet' && item.NgayDuyet) {
-                        const d = new Date(item.NgayDuyet);
-                        const dExp = new Date(d);
-                        dExp.setDate(d.getDate() + 3);
-                        const pad = n => n < 10 ? '0' + n : n;
-                        const fApprove = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-                        const fExp = `${dExp.getFullYear()}-${pad(dExp.getMonth() + 1)}-${pad(dExp.getDate())}`;
-
-                        approvalInfoHtml = `
-                            <div style="margin-top: 10px; padding: 8px 12px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; font-size: 0.86rem; color: #047857; display: inline-flex; flex-wrap: wrap; gap: 16px;">
-                                <span><i class="fa-solid fa-calendar-check"></i> Ngày duyệt: <strong>${fApprove}</strong></span>
-                                <span style="color: #b91c1c;"><i class="fa-solid fa-hourglass-half"></i> Hạn đặt sân: <strong>${fExp}</strong></span>
-                            </div>
-                        `;
-                    } else if (effectiveStatus === 'QuaHanKhongDat') {
-                        approvalInfoHtml = `
-                            <div style="margin-top: 8px; font-size: 0.82rem; color: #64748b; font-style: italic;">
-                                <i class="fa-regular fa-clock"></i> Đã quá thời hạn 3 ngày giữ quyền đặt sân kể từ khi được duyệt.
-                            </div>
-                        `;
-                    } else if (effectiveStatus === 'TuChoi' && item.LyDoHuy) {
-                        approvalInfoHtml = `
-                            <div style="margin-top: 10px; padding: 9px 14px; font-size: 0.86rem; color: #b91c1c; background: #fef2f2; border-radius: 8px; border: 1px dashed #fca5a5;">
-                                <i class="fa-solid fa-circle-exclamation"></i> Lý do từ chối: <strong>${item.LyDoHuy}</strong>
-                            </div>
-                        `;
-                    }
-
-                    html += `
-                        <div class="request-item-card" style="border-left: 4px solid ${borderLeftColor};">
-                            <div style="flex: 1;">
-                                <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
-                                    <h4 style="margin: 0; color: var(--text-dark); font-size: 1.12rem; font-weight: 800;">${item.TenGiaiDau}</h4>
-                                    <span style="font-size: 0.78rem; color: #64748b; background: #f8fafc; border: 1px solid #e2e8f0; padding: 2px 8px; border-radius: 6px;">Ngày nộp: ${item.NgayTao ? item.NgayTao.substring(0,10) : 'N/A'}</span>
-                                </div>
-                                <div style="display: flex; flex-wrap: wrap; gap: 18px; font-size: 0.9rem; color: var(--text-muted);">
-                                    <span><i class="fa-solid fa-location-dot" style="color: var(--primary);"></i> Cụm sân: <strong style="color:var(--text-dark);">${item.cum_san ? item.cum_san.TenCumSan : 'Không xác định'}</strong></span>
-                                    <span><i class="fa-regular fa-calendar" style="color: #3b82f6;"></i> Lịch giải: <strong style="color: var(--text-dark);">${item.NgayBatDau}</strong> đến <strong style="color: var(--text-dark);">${item.NgayKetThuc}</strong></span>
-                                </div>
-                                ${approvalInfoHtml}
-                            </div>
-                            <div>
-                                <span style="padding: 6px 14px; border-radius: 999px; font-size: 0.82rem; font-weight: 700; background: ${badgeBg}; color: ${badgeColor}; white-space: nowrap; display: inline-block;">${viStatus}</span>
-                            </div>
-                        </div>
-                    `;
-                });
-                html += `</div>`;
-                container.innerHTML = html;
-            }
-        } catch (e) {
-            container.innerHTML = `<div style="padding: 40px; color: var(--text-muted);">API chưa kết nối. Giao diện danh sách giải đấu đã sẵn sàng.</div>`;
-        }
-    } else if (activeTab === 'huy_san') {
-        try {
+            allMyTournamentsReqData = res.data || [];
+        } else {
             const response = await fetch(`${API_BASE_URL}/yeu-cau-huy-gap/cua-toi`);
+            if (!response.ok) throw new Error('API chưa sẵn sàng');
             const res = await response.json();
-            const list = res.data || [];
-
-            if (list.length === 0) {
-                container.innerHTML = `<div style="padding: 50px 20px;"><i class="fa-regular fa-calendar-xmark" style="font-size: 3.2rem; color: #cbd5e1; margin-bottom: 14px;"></i><p style="color: var(--text-muted); font-size: 1rem; font-weight: 500;">Bạn chưa có yêu cầu hủy sân gấp nào.</p></div>`;
-            } else {
-                let html = `<div style="display: flex; flex-direction: column; gap: 14px; max-height: 520px; overflow-y: auto; padding-right: 6px; text-align: left;">`;
-                list.forEach(item => {
-                    let badgeColor = '#b45309', badgeBg = '#fef3c7', borderLeftColor = '#f59e0b', statusText = 'Chờ duyệt';
-                    if(item.TrangThai === 'DaDuyet') { badgeColor = '#047857'; badgeBg = '#d1fae5'; borderLeftColor = '#10b981'; statusText = 'Đã duyệt'; }
-                    if(item.TrangThai === 'TuChoi') { badgeColor = '#b91c1c'; badgeBg = '#fee2e2'; borderLeftColor = '#ef4444'; statusText = 'Từ chối'; }
-
-                    const sanBong = item.dat_san && item.dat_san.san_bong ? item.dat_san.san_bong.TenSan : 'Sân không xác định';
-                    const cumSan = item.dat_san && item.dat_san.san_bong && item.dat_san.san_bong.cum_san ? item.dat_san.san_bong.cum_san.TenCumSan : '';
-                    const khungGio = item.dat_san && item.dat_san.khung_gio ? `${item.dat_san.khung_gio.GioBatDau.substring(0,5)} - ${item.dat_san.khung_gio.GioKetThuc.substring(0,5)}` : '';
-                    
-                    let dateStr = '';
-                    if (item.dat_san && item.dat_san.NgayDa) {
-                        const parts = item.dat_san.NgayDa.split('-');
-                        dateStr = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : item.dat_san.NgayDa;
-                    }
-                    
-                    const isGiaiDau = item.dat_san && item.dat_san.ID_GiaiDau != null;
-                    const loaiTag = isGiaiDau 
-                        ? `<span style="font-size: 0.74rem; font-weight: 700; background: #e0e7ff; color: #4338ca; padding: 3px 9px; border-radius: 999px; margin-left: 8px;"><i class="fa-solid fa-trophy"></i> Giải đấu</span>` 
-                        : `<span style="font-size: 0.74rem; font-weight: 700; background: #f1f5f9; color: #475569; padding: 3px 9px; border-radius: 999px; margin-left: 8px;">Phong trào</span>`;
-
-                    let rejectReasonHtml = '';
-                    if (item.TrangThai === 'TuChoi' && item.LyDoHuy) {
-                        rejectReasonHtml = `
-                            <div style="margin-top: 10px; padding: 9px 14px; font-size: 0.86rem; color: #b91c1c; background: #fef2f2; border-radius: 8px; border: 1px dashed #fca5a5;">
-                                <i class="fa-solid fa-circle-exclamation"></i> Lý do từ chối: <strong>${item.LyDoHuy}</strong>
-                            </div>
-                        `;
-                    }
-
-                    html += `
-                        <div class="request-item-card" style="border-left: 4px solid ${borderLeftColor};">
-                            <div style="flex: 1;">
-                                <h4 style="margin: 0 0 8px 0; color: var(--text-dark); font-size: 1.1rem; font-weight: 800; display: flex; align-items: center;">${sanBong} ${loaiTag}</h4>
-                                <div style="display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.9rem; color: var(--text-muted); margin-bottom: 8px;">
-                                    <span><i class="fa-solid fa-location-dot" style="color: var(--primary);"></i> Cụm sân: <strong style="color: var(--text-dark);">${cumSan}</strong></span>
-                                    <span><i class="fa-regular fa-clock" style="color: var(--primary);"></i> Ca đá: <strong style="color: var(--primary);">${khungGio}</strong> (${dateStr})</span>
-                                </div>
-                                <div style="background: #f8fafc; padding: 8px 12px; border-radius: 8px; border: 1px solid #f1f5f9; font-size: 0.88rem; color: #334155; margin-bottom: 6px;">
-                                    <span style="color: #64748b;">Lý do xin hủy:</span> <span style="font-style: italic; font-weight: 500;">"${item.NoiDung}"</span>
-                                </div>
-                                <p style="margin: 0; font-size: 0.78rem; color: #94a3b8;"><i class="fa-regular fa-paper-plane"></i> Thời gian gửi: ${item.NgayTao ? item.NgayTao.substring(0, 16).replace('T', ' ') : ''}</p>
-                                ${rejectReasonHtml}
-                            </div>
-                            <div>
-                                <span style="padding: 6px 14px; border-radius: 999px; font-size: 0.82rem; font-weight: 700; background: ${badgeBg}; color: ${badgeColor}; white-space: nowrap; display: inline-block;">${statusText}</span>
-                            </div>
-                        </div>
-                    `;
-                });
-                html += `</div>`;
-                container.innerHTML = html;
-            }
-        } catch (e) { container.innerHTML = `<div style="padding: 40px; color: var(--danger);">Lỗi tải dữ liệu.</div>`; }
+            allMyUrgentCancelsData = res.data || [];
+        }
+        applyRequestFiltersAndRender();
+    } catch (e) {
+        const container = document.getElementById('requests-content-body');
+        if (container) container.innerHTML = `<div style="padding: 40px; color: var(--danger);">Lỗi tải dữ liệu.</div>`;
     }
+}
+
+function handleReqSearch(val) { currentReqSearch = val.toLowerCase().trim(); applyRequestFiltersAndRender(); }
+function handleReqDate(val) { currentReqDate = val; applyRequestFiltersAndRender(); }
+function handleReqStatus(val) { currentReqStatus = val; applyRequestFiltersAndRender(); }
+function handleReqType(val) { currentReqType = val; applyRequestFiltersAndRender(); }
+function handleReqSort(val) { currentReqSort = val; applyRequestFiltersAndRender(); }
+
+function getEffectiveTournamentReqStatus(item) {
+    const soTranDaDat = Number(item.so_tran_da_dat ?? 0);
+    if (item.TrangThai === 'HetHan') {
+        return soTranDaDat > 0 ? 'DaDatLich' : 'QuaHanKhongDat';
+    }
+    return item.TrangThai;
+}
+
+function applyRequestFiltersAndRender() {
+    const container = document.getElementById('requests-content-body');
+    const pillsBox = document.getElementById('req-status-pills');
+    if (!container) return;
+
+    // =========================================================
+    // TAB 1: YÊU CẦU GIẢI ĐẤU
+    // =========================================================
+    if (currentReqTab === 'giai_dau') {
+        const counts = { All: allMyTournamentsReqData.length, ChoDuyet: 0, DaDuyet: 0, DaDatLich: 0, QuaHanKhongDat: 0, HoanThanh: 0, TuChoi: 0, DaHuy: 0 };
+        allMyTournamentsReqData.forEach(item => {
+            const st = getEffectiveTournamentReqStatus(item);
+            if (counts[st] !== undefined) counts[st]++;
+        });
+
+        const pills = [
+            { key: 'All',            label: 'Tất cả',       color: '#0f172a', activeBg: '#0f172a' },
+            { key: 'ChoDuyet',       label: 'Chờ duyệt',    color: '#b45309', activeBg: '#d97706' },
+            { key: 'DaDuyet',        label: 'Đã duyệt',     color: '#047857', activeBg: '#059669' },
+            { key: 'DaDatLich',      label: 'Đã chốt lịch', color: '#0369a1', activeBg: '#0284c7' },
+            { key: 'QuaHanKhongDat', label: 'Hết hạn',      color: '#475569', activeBg: '#64748b' },
+            { key: 'HoanThanh',      label: 'Hoàn thành',   color: '#1d4ed8', activeBg: '#2563eb' },
+            { key: 'TuChoi',         label: 'Từ chối',      color: '#b91c1c', activeBg: '#dc2626' },
+            { key: 'DaHuy',          label: 'Đã hủy',       color: '#991b1b', activeBg: '#b91c1c' }
+        ];
+
+        if (pillsBox) {
+            pillsBox.innerHTML = pills.map(p => {
+                const isActive = currentReqStatus === p.key;
+                const style = isActive
+                    ? `background:${p.activeBg}; color:#fff; border:1px solid ${p.activeBg};`
+                    : `background:#f8fafc; color:${p.color}; border:1px solid #cbd5e1;`;
+                return `
+                    <button type="button" onclick="handleReqStatus('${p.key}')" style="${style} padding:6px 13px; border-radius:999px; font-size:0.82rem; font-weight:700; cursor:pointer; transition:0.15s; display:inline-flex; align-items:center; gap:6px;">
+                        <span>${p.label}</span>
+                        <span style="background:${isActive ? 'rgba(255,255,255,0.25)' : '#e2e8f0'}; color:${isActive ? '#fff' : '#334155'}; padding:1px 7px; border-radius:999px; font-size:0.74rem;">${counts[p.key]}</span>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        let filtered = allMyTournamentsReqData.filter(item => {
+            const effStatus = getEffectiveTournamentReqStatus(item);
+            const matchStatus = currentReqStatus === 'All' || effStatus === currentReqStatus;
+            const ngayNop = item.NgayTao ? item.NgayTao.substring(0, 10) : '';
+            const matchDate = !currentReqDate || ngayNop === currentReqDate;
+            const tenGiai = (item.TenGiaiDau || '').toLowerCase();
+            const tenCum = (item.cum_san?.TenCumSan || '').toLowerCase();
+            const matchSearch = !currentReqSearch || tenGiai.includes(currentReqSearch) || tenCum.includes(currentReqSearch);
+            return matchStatus && matchDate && matchSearch;
+        });
+
+        filtered.sort((a, b) => {
+            if (currentReqSort === 'oldest') return new Date(a.NgayTao || 0) - new Date(b.NgayTao || 0);
+            if (currentReqSort === 'upcoming') {
+                const todayMs = new Date().setHours(0, 0, 0, 0);
+                const tA = a.NgayBatDau ? new Date(a.NgayBatDau + 'T00:00:00').getTime() : 0;
+                const tB = b.NgayBatDau ? new Date(b.NgayBatDau + 'T00:00:00').getTime() : 0;
+                const isUpcomingA = tA >= todayMs;
+                const isUpcomingB = tB >= todayMs;
+
+                // Ưu tiên giải sắp/đang khai mạc lên trước giải đã qua
+                if (isUpcomingA !== isUpcomingB) return isUpcomingA ? -1 : 1;
+                // Cùng sắp khai mạc: gần hôm nay nhất lên đầu (tăng dần)
+                if (isUpcomingA) return tA - tB;
+                // Cùng đã qua: vừa diễn ra gần đây nhất lên đầu (giảm dần)
+                return tB - tA;
+            }
+            return new Date(b.NgayTao || 0) - new Date(a.NgayTao || 0);
+        });
+
+        if (filtered.length === 0) {
+            container.innerHTML = `
+                <div style="padding: 50px 20px;">
+                    <i class="fa-regular fa-folder-open" style="font-size: 3.2rem; color: #cbd5e1; margin-bottom: 14px;"></i>
+                    <p style="color: var(--text-muted); font-size: 1rem; font-weight: 500;">Không tìm thấy yêu cầu tổ chức giải đấu nào phù hợp.</p>
+                </div>`;
+            return;
+        }
+
+        let html = `<div style="display: flex; flex-direction: column; gap: 14px; max-height: 520px; overflow-y: auto; padding-right: 6px; text-align: left;">`;
+        filtered.forEach(item => {
+            const soTranDaDat = Number(item.so_tran_da_dat ?? 0);
+            const effectiveStatus = getEffectiveTournamentReqStatus(item);
+            const statusTextMap = {
+                'ChoDuyet': 'Chờ duyệt',
+                'DaDuyet': 'Đã duyệt (Chờ đặt sân)',
+                'DaDatLich': soTranDaDat > 0 ? `Đã chốt lịch (${soTranDaDat} trận)` : 'Đã chốt lịch sân',
+                'QuaHanKhongDat': 'Hết hạn (Không đặt sân)',
+                'TuChoi': 'Từ chối',
+                'HoanThanh': 'Hoàn thành',
+                'DaHuy': 'Đã hủy'
+            };
+            const viStatus = statusTextMap[effectiveStatus] || item.TrangThai;
+
+            let badgeColor = '#475569', badgeBg = '#f1f5f9', borderLeftColor = '#cbd5e1';
+            if (effectiveStatus === 'DaDuyet') { badgeColor = '#047857'; badgeBg = '#d1fae5'; borderLeftColor = '#10b981'; }
+            else if (effectiveStatus === 'DaDatLich') { badgeColor = '#0369a1'; badgeBg = '#e0f2fe'; borderLeftColor = '#0284c7'; }
+            else if (effectiveStatus === 'QuaHanKhongDat') { badgeColor = '#64748b'; badgeBg = '#f1f5f9'; borderLeftColor = '#94a3b8'; }
+            else if (effectiveStatus === 'TuChoi' || effectiveStatus === 'DaHuy') { badgeColor = '#b91c1c'; badgeBg = '#fee2e2'; borderLeftColor = '#ef4444'; }
+            else if (effectiveStatus === 'ChoDuyet') { badgeColor = '#b45309'; badgeBg = '#fef3c7'; borderLeftColor = '#f59e0b'; }
+            else if (effectiveStatus === 'HoanThanh') { badgeColor = '#1d4ed8'; badgeBg = '#dbeafe'; borderLeftColor = '#3b82f6'; }
+
+            let approvalInfoHtml = '';
+            if (effectiveStatus === 'DaDuyet' && item.NgayDuyet) {
+                const d = new Date(item.NgayDuyet);
+                const dExp = new Date(d);
+                dExp.setDate(d.getDate() + 3);
+                const pad = n => n < 10 ? '0' + n : n;
+                const fApprove = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+                const fExp = `${dExp.getFullYear()}-${pad(dExp.getMonth() + 1)}-${pad(dExp.getDate())}`;
+                approvalInfoHtml = `
+                    <div style="margin-top: 10px; padding: 8px 12px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; font-size: 0.86rem; color: #047857; display: inline-flex; flex-wrap: wrap; gap: 16px;">
+                        <span><i class="fa-solid fa-calendar-check"></i> Ngày duyệt: <strong>${fApprove}</strong></span>
+                        <span style="color: #b91c1c;"><i class="fa-solid fa-hourglass-half"></i> Hạn đặt sân: <strong>${fExp}</strong></span>
+                    </div>`;
+            } else if (effectiveStatus === 'QuaHanKhongDat') {
+                approvalInfoHtml = `<div style="margin-top: 8px; font-size: 0.82rem; color: #64748b; font-style: italic;"><i class="fa-regular fa-clock"></i> Đã quá thời hạn 3 ngày giữ quyền đặt sân kể từ khi được duyệt.</div>`;
+            } else if (effectiveStatus === 'TuChoi' && item.LyDoHuy) {
+                approvalInfoHtml = `<div style="margin-top: 10px; padding: 9px 14px; font-size: 0.86rem; color: #b91c1c; background: #fef2f2; border-radius: 8px; border: 1px dashed #fca5a5;"><i class="fa-solid fa-circle-exclamation"></i> Lý do từ chối: <strong>${item.LyDoHuy}</strong></div>`;
+            }
+
+            html += `
+                <div class="request-item-card" style="border-left: 4px solid ${borderLeftColor};">
+                    <div style="flex: 1;">
+                        <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
+                            <h4 style="margin: 0; color: var(--text-dark); font-size: 1.12rem; font-weight: 800;">${item.TenGiaiDau}</h4>
+                            <span style="font-size: 0.78rem; color: #64748b; background: #f8fafc; border: 1px solid #e2e8f0; padding: 2px 8px; border-radius: 6px;">Ngày nộp: ${item.NgayTao ? item.NgayTao.substring(0, 10) : 'N/A'}</span>
+                        </div>
+                        <div style="display: flex; flex-wrap: wrap; gap: 18px; font-size: 0.9rem; color: var(--text-muted);">
+                            <span><i class="fa-solid fa-location-dot" style="color: var(--primary);"></i> Cụm sân: <strong style="color:var(--text-dark);">${item.cum_san ? item.cum_san.TenCumSan : 'Không xác định'}</strong></span>
+                            <span><i class="fa-regular fa-calendar" style="color: #3b82f6;"></i> Lịch giải: <strong style="color: var(--text-dark);">${item.NgayBatDau}</strong> đến <strong style="color: var(--text-dark);">${item.NgayKetThuc}</strong></span>
+                        </div>
+                        ${approvalInfoHtml}
+                    </div>
+                    <div>
+                        <span style="padding: 6px 14px; border-radius: 999px; font-size: 0.82rem; font-weight: 700; background: ${badgeBg}; color: ${badgeColor}; white-space: nowrap; display: inline-block;">${viStatus}</span>
+                    </div>
+                </div>`;
+        });
+        html += `</div>`;
+        container.innerHTML = html;
+        return;
+    }
+
+    // =========================================================
+    // TAB 2: YÊU CẦU HỦY SÂN GẤP
+    // =========================================================
+    const counts = { All: allMyUrgentCancelsData.length, ChoDuyet: 0, DaDuyet: 0, TuChoi: 0 };
+    allMyUrgentCancelsData.forEach(item => {
+        if (counts[item.TrangThai] !== undefined) counts[item.TrangThai]++;
+    });
+
+    const pills = [
+        { key: 'All',      label: 'Tất cả',    color: '#0f172a', activeBg: '#0f172a' },
+        { key: 'ChoDuyet', label: 'Chờ duyệt', color: '#b45309', activeBg: '#d97706' },
+        { key: 'DaDuyet',  label: 'Đã duyệt',  color: '#047857', activeBg: '#059669' },
+        { key: 'TuChoi',   label: 'Từ chối',   color: '#b91c1c', activeBg: '#dc2626' }
+    ];
+
+    if (pillsBox) {
+        pillsBox.innerHTML = pills.map(p => {
+            const isActive = currentReqStatus === p.key;
+            const style = isActive
+                ? `background:${p.activeBg}; color:#fff; border:1px solid ${p.activeBg};`
+                : `background:#f8fafc; color:${p.color}; border:1px solid #cbd5e1;`;
+            return `
+                <button type="button" onclick="handleReqStatus('${p.key}')" style="${style} padding:6px 13px; border-radius:999px; font-size:0.82rem; font-weight:700; cursor:pointer; transition:0.15s; display:inline-flex; align-items:center; gap:6px;">
+                    <span>${p.label}</span>
+                    <span style="background:${isActive ? 'rgba(255,255,255,0.25)' : '#e2e8f0'}; color:${isActive ? '#fff' : '#334155'}; padding:1px 7px; border-radius:999px; font-size:0.74rem;">${counts[p.key]}</span>
+                </button>
+            `;
+        }).join('');
+    }
+
+    let filtered = allMyUrgentCancelsData.filter(item => {
+        const matchStatus = currentReqStatus === 'All' || item.TrangThai === currentReqStatus;
+        const ngayGui = item.NgayTao ? item.NgayTao.substring(0, 10) : '';
+        const matchDate = !currentReqDate || ngayGui === currentReqDate;
+
+        const isGiaiDau = item.dat_san && (item.dat_san.ID_GiaiDau != null || item.dat_san.MaGiaiDau != null);
+        const matchType = currentReqType === 'All' || (currentReqType === 'giai_dau' ? isGiaiDau : !isGiaiDau);
+
+        const tenSan = (item.dat_san?.san_bong?.TenSan || '').toLowerCase();
+        const tenCum = (item.dat_san?.san_bong?.cum_san?.TenCumSan || '').toLowerCase();
+        const lyDo = (item.NoiDung || '').toLowerCase();
+        const matchSearch = !currentReqSearch || tenSan.includes(currentReqSearch) || tenCum.includes(currentReqSearch) || lyDo.includes(currentReqSearch);
+
+        return matchStatus && matchDate && matchType && matchSearch;
+    });
+
+    filtered.sort((a, b) => {
+        if (currentReqSort === 'oldest') return new Date(a.NgayTao || 0) - new Date(b.NgayTao || 0);
+        return new Date(b.NgayTao || 0) - new Date(a.NgayTao || 0);
+    });
+
+    if (filtered.length === 0) {
+        container.innerHTML = `<div style="padding: 50px 20px;"><i class="fa-regular fa-calendar-xmark" style="font-size: 3.2rem; color: #cbd5e1; margin-bottom: 14px;"></i><p style="color: var(--text-muted); font-size: 1rem; font-weight: 500;">Không tìm thấy yêu cầu hủy sân gấp nào phù hợp.</p></div>`;
+        return;
+    }
+
+    let html = `<div style="display: flex; flex-direction: column; gap: 14px; max-height: 520px; overflow-y: auto; padding-right: 6px; text-align: left;">`;
+    filtered.forEach(item => {
+        let badgeColor = '#b45309', badgeBg = '#fef3c7', borderLeftColor = '#f59e0b', statusText = 'Chờ duyệt';
+        if (item.TrangThai === 'DaDuyet') { badgeColor = '#047857'; badgeBg = '#d1fae5'; borderLeftColor = '#10b981'; statusText = 'Đã duyệt'; }
+        if (item.TrangThai === 'TuChoi') { badgeColor = '#b91c1c'; badgeBg = '#fee2e2'; borderLeftColor = '#ef4444'; statusText = 'Từ chối'; }
+
+        const sanBong = item.dat_san?.san_bong?.TenSan || 'Sân không xác định';
+        const cumSan = item.dat_san?.san_bong?.cum_san?.TenCumSan || '';
+        const khungGio = item.dat_san?.khung_gio ? `${item.dat_san.khung_gio.GioBatDau.substring(0, 5)} - ${item.dat_san.khung_gio.GioKetThuc.substring(0, 5)}` : '';
+
+        let dateStr = '';
+        if (item.dat_san?.NgayDa) {
+            const parts = item.dat_san.NgayDa.split('-');
+            dateStr = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : item.dat_san.NgayDa;
+        }
+
+        const isGiaiDau = item.dat_san && (item.dat_san.ID_GiaiDau != null || item.dat_san.MaGiaiDau != null);
+        const loaiTag = isGiaiDau
+            ? `<span style="font-size: 0.74rem; font-weight: 700; background: #e0e7ff; color: #4338ca; padding: 3px 9px; border-radius: 999px; margin-left: 8px;"><i class="fa-solid fa-trophy"></i> Giải đấu</span>`
+            : `<span style="font-size: 0.74rem; font-weight: 700; background: #f1f5f9; color: #475569; padding: 3px 9px; border-radius: 999px; margin-left: 8px;">Phong trào</span>`;
+
+        const rejectReasonHtml = (item.TrangThai === 'TuChoi' && item.LyDoHuy)
+            ? `<div style="margin-top: 10px; padding: 9px 14px; font-size: 0.86rem; color: #b91c1c; background: #fef2f2; border-radius: 8px; border: 1px dashed #fca5a5;"><i class="fa-solid fa-circle-exclamation"></i> Lý do từ chối: <strong>${item.LyDoHuy}</strong></div>`
+            : '';
+
+        html += `
+            <div class="request-item-card" style="border-left: 4px solid ${borderLeftColor};">
+                <div style="flex: 1;">
+                    <h4 style="margin: 0 0 8px 0; color: var(--text-dark); font-size: 1.1rem; font-weight: 800; display: flex; align-items: center;">${sanBong} ${loaiTag}</h4>
+                    <div style="display: flex; flex-wrap: wrap; gap: 16px; font-size: 0.9rem; color: var(--text-muted); margin-bottom: 8px;">
+                        <span><i class="fa-solid fa-location-dot" style="color: var(--primary);"></i> Cụm sân: <strong style="color: var(--text-dark);">${cumSan}</strong></span>
+                        <span><i class="fa-regular fa-clock" style="color: var(--primary);"></i> Ca đá: <strong style="color: var(--primary);">${khungGio}</strong> (${dateStr})</span>
+                    </div>
+                    <div style="background: #f8fafc; padding: 8px 12px; border-radius: 8px; border: 1px solid #f1f5f9; font-size: 0.88rem; color: #334155; margin-bottom: 6px;">
+                        <span style="color: #64748b;">Lý do xin hủy:</span> <span style="font-style: italic; font-weight: 500;">"${item.NoiDung}"</span>
+                    </div>
+                    <p style="margin: 0; font-size: 0.78rem; color: #94a3b8;"><i class="fa-regular fa-paper-plane"></i> Thời gian gửi: ${item.NgayTao ? item.NgayTao.substring(0, 16).replace('T', ' ') : ''}</p>
+                    ${rejectReasonHtml}
+                </div>
+                <div>
+                    <span style="padding: 6px 14px; border-radius: 999px; font-size: 0.82rem; font-weight: 700; background: ${badgeBg}; color: ${badgeColor}; white-space: nowrap; display: inline-block;">${statusText}</span>
+                </div>
+            </div>`;
+    });
+    html += `</div>`;
+    container.innerHTML = html;
 }
 
 // ======================================================
