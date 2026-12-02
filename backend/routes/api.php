@@ -109,6 +109,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // 5. Admin: Dashboard & Quản lý khách hàng
     Route::get('/admin/thong-ke', [DashboardController::class, 'layThongKe']);
+    Route::get('/admin/thong-ke/xuat-bao-cao', [DashboardController::class, 'xuatBaoCaoDoanhThu']);
     Route::get('/admin/giao-dich', [GiaoDichController::class, 'layDanhSachAdmin']);
     Route::post('/admin/cap-tai-khoan', [AuthController::class, 'capTaiKhoan']);
     Route::post('/admin/dat-san-ho', [DatSanController::class, 'datSanOffline']);

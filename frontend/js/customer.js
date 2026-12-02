@@ -2215,7 +2215,7 @@ function renderCustomerPitchesLayout() {
     const st = customerPitchFilterState;
     const html = `
         <div class="customer-breadcrumb">
-            <div class="back-btn" onclick="renderClusters()">
+            <div class="back-btn" style="cursor: pointer; user-select: none;" onclick="renderClusters()">
                 <i class="fa-solid fa-arrow-left"></i> Danh sách cụm sân
             </div>
             <div class="breadcrumb-path">
@@ -2999,7 +2999,7 @@ async function renderSchedule(clusterId, clusterName, pitchId, pitchName, loaiSa
 
         let html = `
             <div class="customer-breadcrumb">
-                <div class="back-btn" onclick="renderPitches('${currentClusterId}', '${currentClusterName}', '${currentClusterAddress}', '${currentClusterGioMo}', '${currentClusterGioDong}')">
+                <div class="back-btn" style="cursor: pointer; user-select: none;" onclick="renderPitches('${currentClusterId}', '${currentClusterName}', '${currentClusterAddress}', '${currentClusterGioMo}', '${currentClusterGioDong}')">
                     <i class="fa-solid fa-arrow-left"></i> Chọn sân khác thuộc ${currentClusterName}
                 </div>
                 <div class="breadcrumb-path">

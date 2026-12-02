@@ -879,6 +879,9 @@ async function renderManHinhThuNgan() {
                                 <option value="30_ngay">1 tháng gần đây</option>
                                 <option value="nam">Năm nay</option>
                             </select>
+                            <button type="button" class="btn-outline-sm" style="height: 38px; padding: 0 14px; background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" onclick="exportRevenueStatsPDF('staff')">
+                                <i class="fa-solid fa-file-pdf"></i> Xuất thống kê
+                            </button>
                         </div>
                     </div>
                     <div style="padding: 15px 0;">
@@ -6384,3 +6387,227 @@ function setModalCancelDisabled(modalId, isDisabled) {
         icon.style.opacity = isDisabled ? '0.4' : '';
     });
 }
+
+window.exportRevenueStatsPDF = async function(mode = 'admin') {
+    const isStaff = (mode === 'staff');
+    const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
+    const idCumSan = isStaff
+        ? (currentUser.MaCumSan || currentUser.ID_CumSan || 'all')
+        : (typeof dashboardFilterCumSan !== 'undefined' ? dashboardFilterCumSan : 'all');
+    const timeFilter = isStaff
+        ? (typeof staffDashboardFilterTime !== 'undefined' ? staffDashboardFilterTime : 'hom_nay')
+        : (typeof dashboardFilterTime !== 'undefined' ? dashboardFilterTime : 'hom_nay');
+    const canvasId = isStaff ? 'staffRevenueChart' : 'revenueChart';
+
+    try {
+        const res = await fetch(`${API_BASE_URL}/admin/thong-ke/xuat-bao-cao?id_cum_san=${idCumSan}&time_filter=${timeFilter}`);
+        const json = await res.json();
+        if (!json.success || !json.data) {
+            return showSystemModal('Lỗi', json.message || 'Không thể tải dữ liệu báo cáo!', 'error');
+        }
+
+        const { meta, summary, theo_thoi_gian, theo_cum_san, chi_tiet_ve } = json.data;
+        const canvas = document.getElementById(canvasId);
+        const chartImgSrc = canvas ? canvas.toDataURL('image/png', 1.0) : '';
+
+        const roleMap = { Admin: 'Admin hệ thống', QuanLySan: 'Quản lý cụm sân', NhanVien: 'Nhân viên thu ngân' };
+        const roleLabel = roleMap[meta.vai_tro] || meta.vai_tro;
+
+        const timeRowsHtml = theo_thoi_gian.length > 0
+            ? theo_thoi_gian.map(r => `
+                <tr>
+                    <td style="text-align:center; font-weight:700;">${r.moc}</td>
+                    <td style="text-align:center;">${r.hoan_thanh}</td>
+                    <td style="text-align:center;">${r.khong_den}</td>
+                    <td style="text-align:right;">${Number(r.dt_ht).toLocaleString('vi-VN')}đ</td>
+                    <td style="text-align:right;">${Number(r.dt_kd).toLocaleString('vi-VN')}đ</td>
+                    <td style="text-align:right; font-weight:700; color:#0b5d3b;">${Number(r.tong_thu).toLocaleString('vi-VN')}đ</td>
+                </tr>
+            `).join('')
+            : `<tr><td colspan="6" style="text-align:center; color:#64748b; padding:14px;">Không phát sinh doanh thu trong kỳ thống kê này.</td></tr>`;
+
+        const clusterSectionHtml = (meta.la_toan_he && theo_cum_san.length > 0) ? `
+            <h3 class="sec-title">3. Phân bổ doanh thu theo Cụm sân</h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:45px; text-align:center;">STT</th>
+                        <th style="text-align:left;">Tên Cụm sân</th>
+                        <th style="width:110px; text-align:center;">Số trận chốt</th>
+                        <th style="width:150px; text-align:right;">Doanh thu thực thu</th>
+                        <th style="width:90px; text-align:right;">Tỷ trọng</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${theo_cum_san.map((c, idx) => {
+                        const pct = summary.tong_doanh_thu > 0 ? ((c.tong_thu / summary.tong_doanh_thu) * 100).toFixed(1) : '0.0';
+                        return `
+                            <tr>
+                                <td style="text-align:center;">${idx + 1}</td>
+                                <td><strong>${c.ten_cum_san}</strong></td>
+                                <td style="text-align:center;">${c.so_tran}</td>
+                                <td style="text-align:right; font-weight:700; color:#0b5d3b;">${Number(c.tong_thu).toLocaleString('vi-VN')}đ</td>
+                                <td style="text-align:right;">${pct}%</td>
+                            </tr>`;
+                    }).join('')}
+                </tbody>
+            </table>
+        ` : '';
+
+        const detailRowsHtml = chi_tiet_ve.length > 0
+            ? chi_tiet_ve.map((v, i) => `
+                <tr>
+                    <td style="text-align:center;">${i + 1}</td>
+                    <td style="text-align:center; font-family:monospace; font-weight:700;">#${v.ma_ve}</td>
+                    <td style="text-align:center; font-family:monospace;">${v.ma_hoa_don ? '#' + v.ma_hoa_don : '--'}</td>
+                    <td><strong>${v.ten_san}</strong>${meta.la_toan_he ? `<br><span style="font-size:11px; color:#64748b;">${v.ten_cum_san}</span>` : ''}</td>
+                    <td>${v.khach_hang}</td>
+                    <td style="text-align:center;">${v.ngay_da}<br><span style="color:#0b5d3b; font-weight:700;">${v.khung_gio}</span></td>
+                    <td style="text-align:center;">${v.trang_thai === 'HoanThanh' ? 'Hoàn thành' : 'Không đến'}</td>
+                    <td style="text-align:right; font-weight:700;">${Number(v.thuc_thu).toLocaleString('vi-VN')}đ</td>
+                    <td>${v.nhan_vien_chot}</td>
+                </tr>
+            `).join('')
+            : `<tr><td colspan="9" style="text-align:center; color:#64748b; padding:14px;">Chưa có vé nào được chốt trong kỳ này.</td></tr>`;
+
+        const printWin = window.open('', '_blank', 'width=1020,height=800');
+        if (!printWin) return showSystemModal('Cảnh báo', 'Vui lòng cho phép mở Pop-up để xuất PDF!', 'error');
+
+        printWin.document.write(`
+            <!DOCTYPE html>
+            <html lang="vi">
+            <head>
+                <meta charset="UTF-8">
+                <title>Báo cáo Thống kê Doanh thu - DN Football</title>
+                <style>
+                    body { font-family: Arial, sans-serif; color: #0f172a; margin: 24px; font-size: 12.5px; line-height: 1.45; }
+                    .header { display: flex; justify-content: space-between; border-bottom: 2.5px solid #0b5d3b; padding-bottom: 12px; margin-bottom: 16px; }
+                    .brand { font-size: 16px; font-weight: 800; color: #0b5d3b; text-transform: uppercase; }
+                    .title { font-size: 18px; font-weight: 800; text-align: right; text-transform: uppercase; }
+                    .meta { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; margin-bottom: 16px; }
+                    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px; }
+                    .kpi { border: 1px solid #cbd5e1; border-left: 4px solid #0b5d3b; border-radius: 6px; padding: 10px 12px; background: #fff; }
+                    .kpi-label { font-size: 11px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+                    .kpi-val { font-size: 16px; font-weight: 800; color: #0f172a; margin-top: 4px; }
+                    .kpi-sub { font-size: 11px; color: #475569; margin-top: 2px; }
+                    .sec-title { font-size: 14px; font-weight: 800; color: #0b5d3b; margin: 18px 0 8px 0; text-transform: uppercase; }
+                    .chart-box { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; text-align: center; margin-bottom: 16px; }
+                    .chart-box img { max-width: 100%; max-height: 260px; object-fit: contain; }
+                    table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 12px; }
+                    th, td { border: 1px solid #cbd5e1; padding: 7px 8px; }
+                    th { background: #f1f5f9; font-weight: 700; color: #0f172a; }
+                    .total-row td { background: #ecfdf5; font-weight: 800; color: #065f46; }
+                    .sign-grid { display: grid; grid-template-columns: 1fr 1fr; margin-top: 28px; text-align: center; page-break-inside: avoid; }
+                    @media print { body { margin: 12px; } }
+                </style>
+            </head>
+            <body>
+                <div class="header">
+                    <div>
+                        <div class="brand">HỆ THỐNG SÂN BÓNG ĐÁ DN FOOTBALL</div>
+                        <div style="color:#475569; margin-top:3px;">Cơ sở: <strong>${meta.ten_co_so}</strong></div>
+                    </div>
+                    <div>
+                        <div class="title">BÁO CÁO THỐNG KÊ DOANH THU</div>
+                        <div style="text-align:right; color:#475569; margin-top:3px;">Kỳ báo cáo: <strong>${meta.ky_thong_ke}</strong></div>
+                    </div>
+                </div>
+
+                <div class="meta">
+                    <div><strong>Người xuất báo cáo:</strong> ${meta.nguoi_xuat} (${roleLabel})</div>
+                    <div><strong>Thời gian xuất:</strong> ${meta.ngay_xuat}</div>
+                    <div><strong>Phạm vi dữ liệu:</strong> ${meta.ten_co_so}</div>
+                    <div><strong>Cơ cấu loại hình:</strong> ${summary.so_phong_trao} trận Phong trào &bull; ${summary.so_giai_dau} trận Giải đấu</div>
+                </div>
+
+                <div class="kpi-grid">
+                    <div class="kpi">
+                        <div class="kpi-label">Tổng doanh thu thực thu</div>
+                        <div class="kpi-val" style="color:#0b5d3b;">${Number(summary.tong_doanh_thu).toLocaleString('vi-VN')}đ</div>
+                        <div class="kpi-sub">Đã gồm VAT & trừ KM</div>
+                    </div>
+                    <div class="kpi" style="border-left-color:#2563eb;">
+                        <div class="kpi-label">Thu từ trận Hoàn thành</div>
+                        <div class="kpi-val">${Number(summary.doanh_thu_hoan_thanh).toLocaleString('vi-VN')}đ</div>
+                        <div class="kpi-sub">${summary.so_hoan_thanh} trận hoàn thành</div>
+                    </div>
+                    <div class="kpi" style="border-left-color:#d97706;">
+                        <div class="kpi-label">Cọc giữ lại (Không đến)</div>
+                        <div class="kpi-val">${Number(summary.doanh_thu_khong_den).toLocaleString('vi-VN')}đ</div>
+                        <div class="kpi-sub">${summary.so_khong_den} trận vắng mặt</div>
+                    </div>
+                    <div class="kpi" style="border-left-color:#7c3aed;">
+                        <div class="kpi-label">Tổng số trận đã chốt</div>
+                        <div class="kpi-val">${summary.tong_tran} trận</div>
+                        <div class="kpi-sub">Hoàn thành + Không đến</div>
+                    </div>
+                </div>
+
+                ${chartImgSrc ? `<h3 class="sec-title">1. Biểu đồ doanh thu trực quan</h3><div class="chart-box"><img src="${chartImgSrc}" alt="Biểu đồ doanh thu"></div>` : ''}
+
+                <h3 class="sec-title">2. Bảng tổng hợp theo mốc thời gian</h3>
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="text-align:center;">Mốc thời gian</th>
+                            <th style="text-align:center;">Trận Hoàn thành</th>
+                            <th style="text-align:center;">Trận Không đến</th>
+                            <th style="text-align:right;">Thu Hoàn thành</th>
+                            <th style="text-align:right;">Cọc Không đến</th>
+                            <th style="text-align:right;">Tổng thực thu</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${timeRowsHtml}
+                        <tr class="total-row">
+                            <td style="text-align:center;">TỔNG CỘNG</td>
+                            <td style="text-align:center;">${summary.so_hoan_thanh}</td>
+                            <td style="text-align:center;">${summary.so_khong_den}</td>
+                            <td style="text-align:right;">${Number(summary.doanh_thu_hoan_thanh).toLocaleString('vi-VN')}đ</td>
+                            <td style="text-align:right;">${Number(summary.doanh_thu_khong_den).toLocaleString('vi-VN')}đ</td>
+                            <td style="text-align:right;">${Number(summary.tong_doanh_thu).toLocaleString('vi-VN')}đ</td>
+                        </tr>
+                    </tbody>
+                </table>
+
+                ${clusterSectionHtml}
+
+                <h3 class="sec-title">${meta.la_toan_he ? '4' : '3'}. Bảng kê chi tiết các vé cấu thành doanh thu (${chi_tiet_ve.length} vé)</h3>
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width:34px; text-align:center;">STT</th>
+                            <th style="width:72px; text-align:center;">Mã vé</th>
+                            <th style="width:72px; text-align:center;">Mã HĐ</th>
+                            <th>Sân bóng</th>
+                            <th>Khách hàng</th>
+                            <th style="width:110px; text-align:center;">Thời gian đá</th>
+                            <th style="width:82px; text-align:center;">Trạng thái</th>
+                            <th style="width:95px; text-align:right;">Thực thu</th>
+                            <th>Người chốt</th>
+                        </tr>
+                    </thead>
+                    <tbody>${detailRowsHtml}</tbody>
+                </table>
+
+                <div class="sign-grid">
+                    <div>
+                        <strong>Người lập báo cáo</strong><br>
+                        <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                        <div style="margin-top:55px; font-weight:700;">${meta.nguoi_xuat}</div>
+                    </div>
+                    <div>
+                        <strong>Xác nhận của Quản lý / Kế toán</strong><br>
+                        <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                    </div>
+                </div>
+
+                <script>window.onload = function(){ setTimeout(() => window.print(), 350); };<\/script>
+            </body>
+            </html>
+        `);
+        printWin.document.close();
+    } catch (e) {
+        showSystemModal('Lỗi', 'Không thể xuất báo cáo thống kê!', 'error');
+    }
+};

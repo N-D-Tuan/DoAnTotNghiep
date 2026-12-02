@@ -504,4 +504,182 @@ class DashboardController extends Controller
             ]
         ]);
     }
+
+    public function xuatBaoCaoDoanhThu(Request $request)
+    {
+        $today = Carbon::today();
+        $userDangNhap = auth()->user();
+        $isRestricted = in_array($userDangNhap->VaiTro, ['QuanLySan', 'NhanVien']);
+
+        $idCumSan = $isRestricted
+            ? $userDangNhap->MaCumSan
+            : $request->input('ma_cum_san', $request->input('id_cum_san', 'all'));
+        $timeFilter = $request->input('time_filter', 'hom_nay');
+
+        // 1. Xác định khoảng thời gian lọc
+        if ($timeFilter === 'hom_nay') {
+            $startDate = $today->copy();
+            $endDate   = $today->copy();
+            $kyLabel   = 'Hôm nay (' . $today->format('d/m/Y') . ')';
+        } elseif ($timeFilter === 'hom_truoc') {
+            $startDate = Carbon::yesterday();
+            $endDate   = Carbon::yesterday();
+            $kyLabel   = 'Hôm qua (' . $startDate->format('d/m/Y') . ')';
+        } elseif ($timeFilter === 'nam') {
+            $startDate = Carbon::createFromDate($today->year, 1, 1);
+            $endDate   = Carbon::createFromDate($today->year, 12, 31);
+            $kyLabel   = 'Năm ' . $today->year;
+        } else {
+            $days      = ($timeFilter === '30_ngay') ? 30 : 7;
+            $startDate = $today->copy()->subDays($days - 1);
+            $endDate   = $today->copy();
+            $kyLabel   = ($days === 30 ? '1 tháng gần đây' : '7 ngày gần đây')
+                . ' (' . $startDate->format('d/m/Y') . ' - ' . $endDate->format('d/m/Y') . ')';
+        }
+
+        // 2. Truy vấn toàn bộ đặt sân đã chốt trong kỳ
+        $query = DatSan::with([
+                'sanBong.cumSan',
+                'khungGio',
+                'nguoiDung',
+                'nhanVienXuLy',
+                'chiTietHoaDon',
+                'hoaDonDatSan.datSans'
+            ])
+            ->whereBetween('NgayDa', [$startDate->toDateString(), $endDate->toDateString()])
+            ->whereIn('TrangThai', ['HoanThanh', 'KhongDen'])
+            ->orderBy('NgayDa', 'asc')
+            ->orderBy('MaKhungGio', 'asc');
+
+        if ($idCumSan !== 'all') {
+            $query->whereHas('sanBong', function ($q) use ($idCumSan) {
+                $q->where('MaCumSan', $idCumSan);
+            });
+        }
+
+        $records = $query->get();
+
+        // 3. Tổng hợp KPI, bảng theo mốc thời gian, theo cụm sân và bảng kê chi tiết
+        $tongDoanhThu       = 0;
+        $doanhThuHoanThanh  = 0;
+        $doanhThuKhongDen   = 0;
+        $soHoanThanh        = 0;
+        $soKhongDen         = 0;
+        $soPhongTrao        = 0;
+        $soGiaiDau          = 0;
+
+        $timeBuckets    = [];
+        $clusterBuckets = [];
+        $chiTietVe      = [];
+
+        foreach ($records as $ds) {
+            $thucThu = self::tinhDoanhThuThucTeDatSan($ds);
+            $tongDoanhThu += $thucThu;
+
+            if ($ds->TrangThai === 'HoanThanh') {
+                $doanhThuHoanThanh += $thucThu;
+                $soHoanThanh++;
+            } else {
+                $doanhThuKhongDen += $thucThu;
+                $soKhongDen++;
+            }
+
+            if ($ds->MaGiaiDau !== null) $soGiaiDau++;
+            else $soPhongTrao++;
+
+            // Gom theo mốc thời gian
+            if ($timeFilter === 'hom_nay' || $timeFilter === 'hom_truoc') {
+                $bucketKey = $ds->khungGio ? (substr($ds->khungGio->GioBatDau, 0, 2) . ':00') : 'Khác';
+            } elseif ($timeFilter === 'nam') {
+                $bucketKey = 'Tháng ' . (int) Carbon::parse($ds->NgayDa)->format('m');
+            } else {
+                $bucketKey = Carbon::parse($ds->NgayDa)->format('d/m/Y');
+            }
+
+            if (!isset($timeBuckets[$bucketKey])) {
+                $timeBuckets[$bucketKey] = [
+                    'moc'        => $bucketKey,
+                    'hoan_thanh' => 0,
+                    'khong_den'  => 0,
+                    'dt_ht'      => 0,
+                    'dt_kd'      => 0,
+                    'tong_thu'   => 0,
+                ];
+            }
+            if ($ds->TrangThai === 'HoanThanh') {
+                $timeBuckets[$bucketKey]['hoan_thanh']++;
+                $timeBuckets[$bucketKey]['dt_ht'] += $thucThu;
+            } else {
+                $timeBuckets[$bucketKey]['khong_den']++;
+                $timeBuckets[$bucketKey]['dt_kd'] += $thucThu;
+            }
+            $timeBuckets[$bucketKey]['tong_thu'] += $thucThu;
+
+            // Gom theo cụm sân (phục vụ Admin khi lọc Tất cả Cụm Sân)
+            $maCS  = $ds->sanBong?->MaCumSan ?? 'KHAC';
+            $tenCS = $ds->sanBong?->cumSan?->TenCumSan ?? 'Không xác định';
+            if (!isset($clusterBuckets[$maCS])) {
+                $clusterBuckets[$maCS] = [
+                    'ten_cum_san' => $tenCS,
+                    'so_tran'     => 0,
+                    'tong_thu'    => 0,
+                ];
+            }
+            $clusterBuckets[$maCS]['so_tran']++;
+            $clusterBuckets[$maCS]['tong_thu'] += $thucThu;
+
+            // Bảng kê chi tiết vé
+            $maVe = $ds->MaGiaiDau ? ('GD-' . $ds->MaGiaiDau) : ('PT-' . $ds->MaDatSan);
+            $maHD = $ds->chiTietHoaDon?->MaHoaDonDatSan ?? $ds->MaHoaDonDatSan ?? '';
+            $chiTietVe[] = [
+                'ma_ve'          => $maVe,
+                'ma_hoa_don'     => $maHD,
+                'ten_cum_san'    => $tenCS,
+                'ten_san'        => $ds->sanBong?->TenSan ?? 'N/A',
+                'khach_hang'     => $ds->nguoiDung?->HoTen ?? ($ds->TenNguoiDat ?: 'Khách vãng lai'),
+                'ngay_da'        => Carbon::parse($ds->NgayDa)->format('d/m/Y'),
+                'khung_gio'      => $ds->khungGio ? (substr($ds->khungGio->GioBatDau, 0, 5) . ' - ' . substr($ds->khungGio->GioKetThuc, 0, 5)) : '',
+                'trang_thai'     => $ds->TrangThai,
+                'thuc_thu'       => $thucThu,
+                'nhan_vien_chot' => $ds->nhanVienXuLy?->HoTen ?? '--',
+            ];
+        }
+
+        // Tên cơ sở hiển thị trên tiêu đề báo cáo
+        $tenCoSoHienThi = 'Toàn hệ thống DN Football';
+        if ($idCumSan !== 'all') {
+            $csObj = \App\Models\CumSan::find($idCumSan);
+            $tenCoSoHienThi = $csObj ? $csObj->TenCumSan : ('Cụm sân #' . $idCumSan);
+        }
+
+        // Sắp xếp cụm sân theo doanh thu giảm dần
+        usort($clusterBuckets, fn($a, $b) => $b['tong_thu'] <=> $a['tong_thu']);
+
+        return response()->json([
+            'success' => true,
+            'data'    => [
+                'meta' => [
+                    'ten_co_so'   => $tenCoSoHienThi,
+                    'la_toan_he'  => ($idCumSan === 'all'),
+                    'ky_thong_ke' => $kyLabel,
+                    'nguoi_xuat'  => $userDangNhap->HoTen,
+                    'vai_tro'     => $userDangNhap->VaiTro,
+                    'ngay_xuat'   => now()->format('H:i - d/m/Y'),
+                ],
+                'summary' => [
+                    'tong_doanh_thu'      => $tongDoanhThu,
+                    'doanh_thu_hoan_thanh'=> $doanhThuHoanThanh,
+                    'doanh_thu_khong_den' => $doanhThuKhongDen,
+                    'tong_tran'           => $records->count(),
+                    'so_hoan_thanh'       => $soHoanThanh,
+                    'so_khong_den'        => $soKhongDen,
+                    'so_phong_trao'       => $soPhongTrao,
+                    'so_giai_dau'         => $soGiaiDau,
+                ],
+                'theo_thoi_gian' => array_values($timeBuckets),
+                'theo_cum_san'   => array_values($clusterBuckets),
+                'chi_tiet_ve'    => $chiTietVe,
+            ]
+        ]);
+    }
 }
