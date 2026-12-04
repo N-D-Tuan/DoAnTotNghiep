@@ -605,8 +605,16 @@ class DatSanController extends Controller
         if ($datSan->TrangThai !== 'DaCoc') return response()->json(['success' => false, 'message' => 'Chỉ có thể hủy tự động đối với sân ở trạng thái Đã cọc!']);
 
         $thoiGianDa = Carbon::parse($datSan->NgayDa . ' ' . $datSan->khungGio->GioBatDau);
+
         if (now()->diffInHours($thoiGianDa, false) < 10) {
-            return response()->json(['success' => false, 'message' => 'Đã quá hạn hủy miễn phí (phải hủy trước 10 tiếng). Vui lòng tạo Yêu cầu hủy gấp!']);
+            $contact = self::layLienHeQuanLyCumSan(
+                $datSan->sanBong?->MaCumSan,
+                $datSan->sanBong?->cumSan?->TenCumSan
+            );
+            return response()->json(array_merge([
+                'success' => false,
+                'message' => 'Đã quá hạn hủy miễn phí (phải hủy trước 10 tiếng). Vui lòng tạo Yêu cầu hủy gấp!'
+            ], $contact));
         }
 
         DB::beginTransaction();
@@ -716,7 +724,14 @@ class DatSanController extends Controller
         $thoiGianDa = Carbon::parse($tranSomNhat->NgayDa . ' ' . $tranSomNhat->khungGio->GioBatDau);
 
         if (now()->diffInDays($thoiGianDa, false) < 7) {
-            return response()->json(['success' => false, 'message' => 'Đã quá hạn hủy giải đấu miễn phí (phải trước 7 ngày khai mạc). Vui lòng tạo Yêu cầu hủy gấp!']);
+            $contact = self::layLienHeQuanLyCumSan(
+                $giaiDau->MaCumSan ?? $tranSomNhat->sanBong?->MaCumSan,
+                $tranSomNhat->sanBong?->cumSan?->TenCumSan
+            );
+            return response()->json(array_merge([
+                'success' => false,
+                'message' => 'Đã quá hạn hủy giải đấu miễn phí (phải trước 7 ngày khai mạc). Vui lòng tạo Yêu cầu hủy gấp!'
+            ], $contact));
         }
 
         DB::beginTransaction();
@@ -2436,13 +2451,18 @@ class DatSanController extends Controller
                 return response()->json(['success' => false, 'message' => 'Hóa đơn giải đấu vui lòng hủy tại tab Giải đấu!']);
             }
             $thoiGianDa = Carbon::parse($ds->NgayDa . ' ' . $ds->khungGio->GioBatDau);
+
             if (now()->diffInHours($thoiGianDa, false) < 10) {
                 $ngayFormat = Carbon::parse($ds->NgayDa)->format('d/m/Y');
                 $gioFormat = substr($ds->khungGio->GioBatDau, 0, 5);
-                return response()->json([
+                $contact = self::layLienHeQuanLyCumSan(
+                    $ds->sanBong?->MaCumSan,
+                    $ds->sanBong?->cumSan?->TenCumSan
+                );
+                return response()->json(array_merge([
                     'success' => false,
                     'message' => "Không thể hủy cả hóa đơn vì trận [{$ds->sanBong->TenSan} - {$gioFormat} ngày {$ngayFormat}] đã sát giờ đá (< 10 tiếng). Bạn có thể hủy lẻ các trận khác hoặc gửi Yêu cầu hủy gấp!"
-                ]);
+                ], $contact));
             }
         }
 
@@ -4130,5 +4150,33 @@ class DatSanController extends Controller
         broadcast(new \App\Events\AdminDataUpdated())->toOthers();
 
         return response()->json(['success' => true]);
+    }
+
+    private static function layLienHeQuanLyCumSan($maCumSan, $tenCumSan = null): array
+    {
+        $quanLy = $maCumSan
+            ? NguoiDung::where('VaiTro', 'QuanLySan')
+                ->where('MaCumSan', $maCumSan)
+                ->where(function ($q) {
+                    $q->where('TrangThaiKhoa', 0)->orWhereNull('TrangThaiKhoa');
+                })
+                ->orderBy('MaNguoiDung', 'asc')
+                ->first()
+            : null;
+
+        if (!$quanLy || !$quanLy->SoDienThoai) {
+            $admin = NguoiDung::where('VaiTro', 'Admin')->first();
+            return [
+                'manager_phone' => $admin?->SoDienThoai ?: '0899244124',
+                'manager_name'  => 'Admin hỗ trợ',
+                'cluster_name'  => $tenCumSan ?: 'DN Football',
+            ];
+        }
+
+        return [
+            'manager_phone' => $quanLy->SoDienThoai,
+            'manager_name'  => $quanLy->HoTen ?: 'Quản lý sân',
+            'cluster_name'  => $tenCumSan ?: 'DN Football',
+        ];
     }
 }
