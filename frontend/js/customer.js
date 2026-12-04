@@ -4001,11 +4001,17 @@ window.executeCancelInvoiceCustomer = async function() {
                 loadMyBookingsData();
             }, 1500);
         } else {
-            alertBox.textContent = data.message || 'Không thể hủy hóa đơn!';
-            alertBox.className = 'modal-alert error';
-            alertBox.style.display = 'block';
             btn.disabled = false;
             btn.innerHTML = 'Đồng ý hủy hóa đơn';
+            const errMsg = data.message || 'Không thể hủy hóa đơn!';
+            if (isOverdueCancelError(errMsg)) {
+                document.getElementById('cancel-invoice-modal').style.display = 'none';
+                showCancelOverdueModal(errMsg, data);
+            } else {
+                alertBox.textContent = errMsg;
+                alertBox.className = 'modal-alert error';
+                alertBox.style.display = 'block';
+            }
         }
     } catch (e) {
         alertBox.textContent = 'Lỗi kết nối máy chủ!';
@@ -4304,12 +4310,17 @@ async function executeCancelTournament() {
                 btn.innerHTML = 'Đồng ý Hủy Giải';
             }, 2000);
         } else {
-            // Thông báo lỗi nếu quá hạn 7 ngày
-            alertBox.textContent = data.message || 'Có lỗi xảy ra!';
-            alertBox.className = 'modal-alert error';
-            alertBox.style.display = 'block';
             btn.disabled = false;
             btn.innerHTML = 'Đồng ý Hủy Giải';
+            const errMsg = data.message || 'Có lỗi xảy ra!';
+            if (isOverdueCancelError(errMsg)) {
+                closeCancelTourModal();
+                showCancelOverdueModal(errMsg, data);
+            } else {
+                alertBox.textContent = errMsg;
+                alertBox.className = 'modal-alert error';
+                alertBox.style.display = 'block';
+            }
         }
     } catch (error) {
         alertBox.textContent = 'Lỗi kết nối máy chủ!';
@@ -4368,12 +4379,17 @@ async function executeCancelBooking() {
                 btn.innerHTML = 'Đồng ý Hủy';
             }, 2000);
         } else {
-            // Thông báo lỗi nếu quá hạn 10 tiếng
-            alertBox.textContent = data.message || 'Có lỗi xảy ra!';
-            alertBox.className = 'modal-alert error';
-            alertBox.style.display = 'block';
             btn.disabled = false;
             btn.innerHTML = 'Đồng ý Hủy';
+            const errMsg = data.message || 'Có lỗi xảy ra!';
+            if (isOverdueCancelError(errMsg)) {
+                closeCancelModal();
+                showCancelOverdueModal(errMsg, data);
+            } else {
+                alertBox.textContent = errMsg;
+                alertBox.className = 'modal-alert error';
+                alertBox.style.display = 'block';
+            }
         }
     } catch (error) {
         alertBox.textContent = 'Lỗi kết nối máy chủ!';
@@ -4383,6 +4399,101 @@ async function executeCancelBooking() {
         btn.innerHTML = 'Đồng ý Hủy';
     }
 }
+
+// ======================================================
+// MODAL THÔNG BÁO QUÁ HẠN TỰ HỦY & ĐỀ XUẤT HỖ TRỢ
+// ======================================================
+function isOverdueCancelError(msg = '') {
+    const lower = String(msg).toLowerCase();
+    return (
+        lower.includes('quá hạn') ||
+        lower.includes('sát giờ') ||
+        lower.includes('hủy gấp') ||
+        lower.includes('10 tiếng') ||
+        lower.includes('7 ngày')
+    );
+}
+
+window.showCancelOverdueModal = function(message, contactInfo = {}) {
+    const formattedMessage = String(message || '').replace(/\.\s+(Vui lòng|Bạn có thể)/g, '.<br>$1');
+
+    let modal = document.getElementById('cancel-overdue-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'cancel-overdue-modal';
+        modal.className = 'modal-overlay';
+        modal.style.cssText = 'display: none; z-index: 100050; align-items: center; justify-content: center;';
+        modal.onclick = function(e) {
+            if (e.target === modal) closeCancelOverdueModal();
+        };
+        document.body.appendChild(modal);
+    }
+
+    const rawPhone = String(contactInfo.manager_phone || '0899244124').replace(/\D/g, '');
+    const displayPhone = rawPhone.length === 10
+        ? `${rawPhone.slice(0, 4)}.${rawPhone.slice(4, 7)}.${rawPhone.slice(7)}`
+        : (contactInfo.manager_phone || '0899.244.124');
+    const clusterLabel = contactInfo.cluster_name ? ` (${contactInfo.cluster_name})` : '';
+    const managerLabel = contactInfo.manager_name ? `${contactInfo.manager_name}${clusterLabel}` : `Quản lý sân${clusterLabel}`;
+
+    modal.innerHTML = `
+        <div class="modal-content" style="max-width: 470px; width: 94%; padding: 0; border-radius: 18px; overflow: hidden; background: #ffffff; box-shadow: 0 20px 45px rgba(15, 23, 42, 0.22); text-align: center;">
+            <div style="background: linear-gradient(180deg, #fffbeb 0%, #ffffff 100%); padding: 26px 24px 12px;">
+                <div style="width: 68px; height: 68px; border-radius: 50%; background: #fef3c7; color: #d97706; border: 3px solid #ffffff; display: inline-flex; align-items: center; justify-content: center; font-size: 2rem; margin-bottom: 12px; box-shadow: 0 6px 16px rgba(217, 119, 6, 0.2);">
+                    <i class="fa-solid fa-clock-rotate-left"></i>
+                </div>
+                <h3 style="margin: 0; font-size: 1.3rem; font-weight: 800; color: #92400e;">
+                    Đã quá hạn tự hủy miễn phí
+                </h3>
+            </div>
+
+            <div style="padding: 8px 24px 24px;">
+                <div style="background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 12px 14px; border-radius: 12px; font-size: 0.9rem; line-height: 1.55; font-weight: 500; margin-bottom: 16px;">
+                    ${formattedMessage}
+                </div>
+
+                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; text-align: left; margin-bottom: 20px;">
+                    <div style="font-size: 0.84rem; font-weight: 700; color: #0f172a; margin-bottom: 8px; display: flex; align-items: center; gap: 6px;">
+                        <i class="fa-solid fa-lightbulb" style="color: #f59e0b;"></i>
+                        Bạn có thể xử lý bằng 1 trong 2 cách sau:
+                    </div>
+                    <ul style="margin: 0; padding-left: 18px; font-size: 0.85rem; color: #475569; line-height: 1.65;">
+                        <li><strong>Gửi Yêu cầu hủy sân gấp:</strong> Nêu rõ lý do để Quản lý cụm sân xem xét duyệt hủy và hoàn 100% tiền cọc về ví.</li>
+                        <li style="margin-top: 4px;"><strong>Liên hệ trực tiếp ${managerLabel}:</strong> Nhắn Zalo hoặc gọi Hotline <strong style="color: #0b5d3b;">${displayPhone}</strong> để được hỗ trợ dời lịch hoặc hủy gấp.</li>
+                    </ul>
+                </div>
+
+                <div style="display: flex; flex-direction: column; gap: 10px;">
+                    <button type="button" class="btn-primary" style="width: 100%; padding: 12px 16px; border-radius: 10px; font-weight: 700; background: #16a34a; border: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;" onclick="goToCreateUrgentCancelFromModal()">
+                        <i class="fa-solid fa-paper-plane"></i> Tạo Yêu cầu Hủy Sân Gấp ngay
+                    </button>
+
+                    <div style="display: flex; gap: 10px;">
+                        <a href="https://zalo.me/${rawPhone}" target="_blank" style="flex: 1.2; padding: 10px 12px; border-radius: 10px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; font-weight: 700; font-size: 0.88rem; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
+                            <i class="fa-solid fa-headset"></i> Liên hệ Quản lý
+                        </a>
+                        <button type="button" class="btn-outline" style="flex: 0.8; padding: 10px 12px; border-radius: 10px; font-weight: 600; background: #ffffff; border: 1px solid #cbd5e1; color: #475569; cursor: pointer;" onclick="closeCancelOverdueModal()">
+                            Đóng
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+    modal.style.display = 'flex';
+};
+
+window.closeCancelOverdueModal = function() {
+    const modal = document.getElementById('cancel-overdue-modal');
+    if (modal) modal.style.display = 'none';
+};
+
+window.goToCreateUrgentCancelFromModal = async function() {
+    closeCancelOverdueModal();
+    await renderRequests('huy_san');
+    openUrgentCancelModal();
+};
 
 function showProfileAlert(message, isSuccess) {
     const alertBox = document.getElementById('profile-alert');
