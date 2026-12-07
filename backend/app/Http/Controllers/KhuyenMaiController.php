@@ -43,6 +43,14 @@ class KhuyenMaiController extends Controller
             $km->pham_vi = 'KHACH_HANG';
             $km->ma_cum_san_ap_dung = null;
             $km->ten_cum_san_ap_dung = null;
+
+            if (preg_match('/\[CUM:([^\]]+)\]/', (string) $km->MoTa, $m)) {
+                $km->ma_cum_san_ap_dung = trim($m[1]);
+                $cs = \App\Models\CumSan::find($km->ma_cum_san_ap_dung);
+                $km->ten_cum_san_ap_dung = $cs ? $cs->TenCumSan : ('Cụm sân #' . $km->ma_cum_san_ap_dung);
+                // Xóa thẻ [CUM:...] để giao diện hiển thị mô tả sạch đẹp
+                $km->MoTa = trim(preg_replace('/\s*\[CUM:[^\]]+\]/', '', (string) $km->MoTa));
+            }
         }
 
         $km->so_luong_con_lai = max(0, (int) $km->SoLuong - (int) $km->SoLuongDaDung);
@@ -128,6 +136,7 @@ class KhuyenMaiController extends Controller
             $myCumSan = $userDangNhap->MaCumSan;
             $query->where(function ($q) use ($myCumSan) {
                 $q->whereNull('MaNguoiDung')
+                  ->orWhere('MoTa', 'like', "%[CUM:{$myCumSan}]%")
                   ->orWhereHas('nguoiDung', function ($sub) use ($myCumSan) {
                       $sub->where('VaiTro', 'Admin')
                           ->orWhere(function ($q2) use ($myCumSan) {
