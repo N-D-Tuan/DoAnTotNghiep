@@ -3756,7 +3756,7 @@ function applyBookingFiltersAndRender() {
                     totalCoc: 0,
                     totalTienSanGoc: 0,
                     totalCocKhongDen: 0,
-                    canCancel: true
+                    soTranDaCoc: 0
                 };
             }
             if (!giaiDauMap[idGiai].maHoaDon && item.MaHoaDonDatSan) giaiDauMap[idGiai].maHoaDon = item.MaHoaDonDatSan;
@@ -3767,7 +3767,7 @@ function applyBookingFiltersAndRender() {
             if (item.TrangThai === 'DaCoc' || item.TrangThai === 'HoanThanh') giaiDauMap[idGiai].totalTienSanGoc += Number(item.TongTien || 0);
             else if (item.TrangThai === 'KhongDen') giaiDauMap[idGiai].totalCocKhongDen += Number(item.TienCoc || 0);
 
-            if (item.TrangThai !== 'DaCoc') giaiDauMap[idGiai].canCancel = false;
+            if (item.TrangThai === 'DaCoc') giaiDauMap[idGiai].soTranDaCoc++;
         });
 
         const allTournaments = Object.values(giaiDauMap).map(gd => {
@@ -3827,8 +3827,8 @@ function applyBookingFiltersAndRender() {
                 ? `<button type="button" class="btn-outline-sm" style="background:#ffffff; color:#475569; border-color:#cbd5e1; padding:7px 12px; border-radius:8px; font-weight:600; display:inline-flex; align-items:center; gap:6px;" onclick="event.stopPropagation(); toggleInvoiceBody('${bodyId}', this, ${gd.matches.length})"><i class="fa-solid fa-chevron-down"></i> Xem chi tiết (${gd.matches.length} trận)</button>`
                 : '';
 
-            if (gd.canCancel) {
-                actionTourHtml = `<div style="display:flex; gap:8px; flex-wrap:wrap;">${btnExportInvoiceTour}<button class="btn-cancel-tour" onclick="event.stopPropagation(); openCancelTourModal('${gd.idGiaiDau}')"><i class="fa-solid fa-ban"></i><span>Hủy toàn bộ giải</span></button>${btnCollapseTour}</div>`;
+            if (gd.soTranDaCoc > 0) {
+                actionTourHtml = `<div style="display:flex; gap:8px; flex-wrap:wrap;">${btnExportInvoiceTour}<button class="btn-cancel-tour" onclick="event.stopPropagation(); openCancelTourModal('${gd.idGiaiDau}')"><i class="fa-solid fa-ban"></i><span>Hủy lịch giải (${gd.soTranDaCoc} trận)</span></button>${btnCollapseTour}</div>`;
                 cardClick = `onclick="openTicketModal('giai_dau', '${gd.idGiaiDau}')" title="Nhấn vào để xem Vé Tổng Giải Đấu"`;
                 cursorStyle = 'pointer';
             } else if (existingTourReview) {
@@ -4283,73 +4283,302 @@ function toggleTourMatches(idGiaiDau, btnElement) {
 }
 
 // ======================================================
-// LOGIC MODAL HỦY TOÀN BỘ GIẢI ĐẤU
+// LOGIC MODAL HỦY LỊCH GIẢI ĐẤU (CHỌN 1, NHIỀU HOẶC TOÀN BỘ TRẬN - TỐI THIỂU 5 TRẬN)
 // ======================================================
-let pendingCancelTourId = null;
+let customerCancelTourContext = {
+    idGiaiDau: null,
+    tenGiaiDau: '',
+    maHoaDon: null,
+    totalActiveCount: 0, // Tổng số trận đang hoạt động (DaCoc + HoanThanh)
+    daCocMatches: []
+};
 
 function openCancelTourModal(idGiaiDau) {
-    pendingCancelTourId = idGiaiDau;
-    document.getElementById('cancel-tour-alert').style.display = 'none';
-    document.getElementById('cancel-tour-modal').style.display = 'flex';
+    const tourMatches = allMyBookingsData.filter(b => String(b.MaGiaiDau || b.ID_GiaiDau) === String(idGiaiDau));
+    const daCocMatches = tourMatches
+        .filter(b => b.TrangThai === 'DaCoc')
+        .sort((a, b) => {
+            const dCmp = String(a.NgayDa || '').localeCompare(String(b.NgayDa || ''));
+            if (dCmp !== 0) return dCmp;
+            return (a.khung_gio?.GioBatDau || '').localeCompare(b.khung_gio?.GioBatDau || '');
+        });
+
+    if (daCocMatches.length === 0) {
+        return showToast('Giải đấu này không còn trận nào ở trạng thái Đã cọc để hủy!');
+    }
+
+    const totalActiveCount = tourMatches.filter(b => b.TrangThai === 'DaCoc' || b.TrangThai === 'HoanThanh').length;
+    const first = daCocMatches[0];
+    const tenGiaiDau = first.giai_dau ? first.giai_dau.TenGiaiDau : `Giải đấu #${idGiaiDau}`;
+    const maHoaDon = first.MaHoaDonDatSan || null;
+
+    customerCancelTourContext = {
+        idGiaiDau,
+        tenGiaiDau,
+        maHoaDon,
+        totalActiveCount,
+        daCocMatches
+    };
+
+    let modal = document.getElementById('cust-cancel-tour-multi-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'cust-cancel-tour-multi-modal';
+        modal.className = 'modal-overlay';
+        modal.style.cssText = 'display: none; z-index: 10020; align-items: center; justify-content: center;';
+        modal.onclick = function(e) {
+            if (e.target === modal) closeCancelTourModal();
+        };
+        document.body.appendChild(modal);
+    }
+
+    const matchListHtml = daCocMatches.map(m => {
+        const maDS = m.MaDatSan || m.ID;
+        const tenSan = m.san_bong ? m.san_bong.TenSan : 'Sân bóng';
+        const ngayStr = m.NgayDa ? m.NgayDa.split('-').reverse().join('/') : '';
+        const gioStr = m.khung_gio ? `${m.khung_gio.GioBatDau.substring(0, 5)} - ${m.khung_gio.GioKetThuc.substring(0, 5)}` : '';
+        const cocVal = Number(m.TienCoc || 0);
+
+        return `
+            <label style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px; background: #ffffff; cursor: pointer; margin-bottom: 8px; transition: 0.15s;" onmouseover="this.style.borderColor='#ef4444'" onmouseout="this.style.borderColor='#cbd5e1'">
+                <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                    <input type="checkbox" class="cust-tour-cancel-cb" value="${maDS}" data-coc="${cocVal}" data-label="${tenSan} (${gioStr} ngày ${ngayStr})" checked onchange="handleCustomerTourCancelSelectionChange()" style="width: 17px; height: 17px; accent-color: #ef4444; cursor: pointer; flex-shrink: 0;">
+                    <div style="min-width: 0;">
+                        <div style="font-size: 0.88rem; font-weight: 700; color: #0f172a;">
+                            <span style="font-family: monospace; color: #dc2626;">#GD-${idGiaiDau}</span> &bull; ${tenSan}
+                        </div>
+                        <div style="font-size: 0.8rem; color: #64748b;">
+                            <i class="fa-regular fa-clock"></i> ${gioStr} | Ngày: <strong>${ngayStr}</strong>
+                        </div>
+                    </div>
+                </div>
+                <div style="text-align: right; flex-shrink: 0;">
+                    <div style="font-size: 0.74rem; color: #64748b;">Tiền cọc</div>
+                    <div style="font-size: 0.9rem; font-weight: 800; color: #047857;">${cocVal.toLocaleString('vi-VN')}đ</div>
+                </div>
+            </label>
+        `;
+    }).join('');
+
+    modal.innerHTML = `
+        <div class="modal-content" style="max-width: 540px; width: 94%; padding: 22px 24px; text-align: left; border-radius: 16px; max-height: 90vh; display: flex; flex-direction: column;">
+            <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid #e2e8f0;">
+                <div>
+                    <h3 style="margin: 0; font-size: 1.16rem; color: #0f172a; font-weight: 800;">
+                        <i class="fa-solid fa-file-circle-xmark" style="color: #ef4444; margin-right: 6px;"></i>Hủy lịch giải đấu ${maHoaDon ? `— HĐ #${maHoaDon}` : ''}
+                    </h3>
+                    <div style="font-size: 0.82rem; color: #64748b; margin-top: 2px;">
+                        Giải: <strong style="color: #4338ca;">${tenGiaiDau}</strong> &bull; <span style="color:#16a34a; font-weight:700;">Hoàn 100% cọc về Ví</span>
+                    </div>
+                </div>
+                <i class="fa-solid fa-xmark" style="cursor: pointer; color: #64748b; font-size: 1.2rem;" onclick="closeCancelTourModal()"></i>
+            </div>
+
+            <div style="background: #fffbeb; border: 1px solid #fde68a; border-left: 4px solid #f59e0b; border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; font-size: 0.8rem; color: #92400e;">
+                <i class="fa-solid fa-circle-info"></i> <strong>Quy định giải đấu:</strong> Sau khi hủy lẻ, giải đấu phải còn <strong>tối thiểu 5 trận</strong> (hoặc chọn <strong>hủy toàn bộ</strong>). Áp dụng trước ngày đá tối thiểu 7 ngày.
+            </div>
+
+            <div id="cust-tour-cancel-alert" class="modal-alert" style="display: none; margin-bottom: 10px;"></div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <span style="font-size: 0.85rem; font-weight: 700; color: #334155;">
+                    Chọn các trận muốn hủy (<span id="cust-tour-selected-count">${daCocMatches.length}</span>/${daCocMatches.length} trận):
+                </span>
+                <div style="display: flex; gap: 6px;">
+                    <button type="button" onclick="toggleAllCustomerTourCancel(true)" style="font-size: 0.76rem; padding: 3px 9px; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #0f172a; font-weight: 600; cursor: pointer;">Chọn tất cả</button>
+                    <button type="button" onclick="toggleAllCustomerTourCancel(false)" style="font-size: 0.76rem; padding: 3px 9px; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #64748b; font-weight: 600; cursor: pointer;">Bỏ chọn hết</button>
+                </div>
+            </div>
+
+            <div style="max-height: 240px; overflow-y: auto; padding-right: 4px; margin-bottom: 12px;">
+                ${matchListHtml}
+            </div>
+
+            <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <div id="cust-tour-mode-badge" style="font-size: 0.78rem; font-weight: 700; color: #dc2626; text-transform: uppercase;">Hủy toàn bộ giải đấu</div>
+                    <div style="font-size: 0.82rem; color: #64748b;">Tổng tiền cọc hoàn về ví:</div>
+                </div>
+                <strong id="cust-tour-total-refund" style="font-size: 1.2rem; font-weight: 800; color: #dc2626;">0đ</strong>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid #e2e8f0;">
+                <button type="button" class="btn-outline" style="width: auto; padding: 10px 20px; border-radius: 10px;" onclick="closeCancelTourModal()">Đóng</button>
+                <button type="button" id="btn-cust-continue-tour-cancel" class="btn-primary" style="width: auto; padding: 10px 22px; border-radius: 10px; background: #ef4444; border-color: #ef4444; font-weight: 700;" onclick="openCustomerTourFinalConfirmModal()">
+                    <i class="fa-solid fa-check"></i> Tiếp tục Hủy & Hoàn cọc
+                </button>
+            </div>
+        </div>
+    `;
+
+    modal.style.display = 'flex';
+    handleCustomerTourCancelSelectionChange();
 }
 
 function closeCancelTourModal() {
-    pendingCancelTourId = null;
-    document.getElementById('cancel-tour-modal').style.display = 'none';
+    const modal = document.getElementById('cust-cancel-tour-multi-modal');
+    if (modal) modal.style.display = 'none';
 }
 
+window.toggleAllCustomerTourCancel = function(checked) {
+    document.querySelectorAll('.cust-tour-cancel-cb').forEach(cb => { cb.checked = checked; });
+    handleCustomerTourCancelSelectionChange();
+};
+
+window.handleCustomerTourCancelSelectionChange = function() {
+    const checkboxes = Array.from(document.querySelectorAll('.cust-tour-cancel-cb'));
+    const checkedBoxes = checkboxes.filter(cb => cb.checked);
+    const selectedCount = checkedBoxes.length;
+    const remainingActive = customerCancelTourContext.totalActiveCount - selectedCount;
+    const totalRefund = checkedBoxes.reduce((sum, cb) => sum + Number(cb.getAttribute('data-coc') || 0), 0);
+
+    const countEl = document.getElementById('cust-tour-selected-count');
+    const refundEl = document.getElementById('cust-tour-total-refund');
+    const modeEl = document.getElementById('cust-tour-mode-badge');
+    const alertBox = document.getElementById('cust-tour-cancel-alert');
+    const btnContinue = document.getElementById('btn-cust-continue-tour-cancel');
+
+    if (countEl) countEl.textContent = selectedCount;
+    if (refundEl) refundEl.textContent = totalRefund.toLocaleString('vi-VN') + 'đ';
+
+    const violatesMinRule = (remainingActive > 0 && remainingActive < 5);
+
+    if (modeEl) {
+        if (selectedCount === 0) {
+            modeEl.textContent = 'Chưa chọn trận nào';
+        } else if (remainingActive === 0) {
+            modeEl.textContent = `Hủy toàn bộ giải đấu (${selectedCount} trận)`;
+        } else {
+            modeEl.textContent = `Hủy ${selectedCount} trận (Giữ lại ${remainingActive} trận)`;
+        }
+    }
+
+    if (alertBox) {
+        if (violatesMinRule) {
+            alertBox.textContent = `Không hợp lệ! Giải đấu bắt buộc còn tối thiểu 5 trận (hiện sẽ chỉ còn ${remainingActive} trận). Vui lòng bỏ chọn bớt hoặc chọn "Chọn tất cả" để hủy cả giải.`;
+            alertBox.className = 'modal-alert error';
+            alertBox.style.display = 'block';
+        } else {
+            alertBox.style.display = 'none';
+        }
+    }
+
+    const isDisabled = (selectedCount === 0 || violatesMinRule);
+    if (btnContinue) {
+        btnContinue.disabled = isDisabled;
+        btnContinue.style.opacity = isDisabled ? '0.5' : '1';
+        btnContinue.style.cursor = isDisabled ? 'not-allowed' : 'pointer';
+    }
+};
+
+window.openCustomerTourFinalConfirmModal = function() {
+    const checkedBoxes = Array.from(document.querySelectorAll('.cust-tour-cancel-cb:checked'));
+    if (checkedBoxes.length === 0) return;
+
+    const selectedCount = checkedBoxes.length;
+    const remainingActive = customerCancelTourContext.totalActiveCount - selectedCount;
+    if (remainingActive > 0 && remainingActive < 5) return;
+
+    const totalRefund = checkedBoxes.reduce((sum, cb) => sum + Number(cb.getAttribute('data-coc') || 0), 0);
+    const labelsHtml = checkedBoxes.map(cb => `<li style="margin-bottom: 4px;">${cb.getAttribute('data-label')}</li>`).join('');
+
+    let confirmModal = document.getElementById('cust-tour-final-confirm-modal');
+    if (!confirmModal) {
+        confirmModal = document.createElement('div');
+        confirmModal.id = 'cust-tour-final-confirm-modal';
+        confirmModal.className = 'modal-overlay';
+        confirmModal.style.cssText = 'display: none; z-index: 10050; align-items: center; justify-content: center;';
+        document.body.appendChild(confirmModal);
+    }
+
+    confirmModal.innerHTML = `
+        <div class="modal-content" style="max-width: 460px; width: 92%; text-align: center; padding: 26px 24px; border-radius: 16px;">
+            <div style="width: 64px; height: 64px; border-radius: 50%; background: #fef2f2; color: #ef4444; border: 2px solid #fecaca; display: inline-flex; align-items: center; justify-content: center; font-size: 1.9rem; margin-bottom: 12px;">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <h3 style="margin: 0 0 8px 0; font-size: 1.25rem; font-weight: 800; color: #0f172a;">Xác nhận hủy lịch giải đấu?</h3>
+            <p style="color: #475569; font-size: 0.9rem; line-height: 1.5; margin-bottom: 14px;">
+                Bạn có chắc chắn muốn hủy <strong>${remainingActive === 0 ? `toàn bộ ${selectedCount} trận` : `${selectedCount} trận đã chọn (giữ lại ${remainingActive} trận)`}</strong> của giải <strong>${customerCancelTourContext.tenGiaiDau}</strong> không?
+            </p>
+            <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 14px; text-align: left; font-size: 0.83rem; color: #334155; max-height: 140px; overflow-y: auto; margin-bottom: 14px;">
+                <ul style="margin: 0; padding-left: 18px;">${labelsHtml}</ul>
+            </div>
+            <div style="background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 10px; padding: 10px 14px; margin-bottom: 20px; font-size: 0.88rem; color: #065f46;">
+                Tổng tiền cọc hoàn về Ví điện tử:
+                <strong style="font-size: 1.08rem; color: #047857; display: block; margin-top: 2px;">+${totalRefund.toLocaleString('vi-VN')}đ</strong>
+            </div>
+            <div style="display: flex; gap: 10px; justify-content: center;">
+                <button type="button" class="btn-outline" style="flex: 1; padding: 10px;" onclick="document.getElementById('cust-tour-final-confirm-modal').style.display='none'">Quay lại</button>
+                <button type="button" id="btn-confirm-cancel-tour" class="btn-primary" style="flex: 1.3; padding: 10px; background: #ef4444; border-color: #ef4444; font-weight: 700;" onclick="executeCancelTournament()">
+                    <i class="fa-solid fa-check"></i> Chắc chắn hủy
+                </button>
+            </div>
+        </div>
+    `;
+    confirmModal.style.display = 'flex';
+};
+
 async function executeCancelTournament() {
-    if (!pendingCancelTourId) return;
-    
+    const idGiaiDau = customerCancelTourContext.idGiaiDau;
+    if (!idGiaiDau) return;
+
+    const selectedIds = Array.from(document.querySelectorAll('.cust-tour-cancel-cb:checked')).map(cb => cb.value);
+    if (selectedIds.length === 0) return;
+
     const btn = document.getElementById('btn-confirm-cancel-tour');
-    const alertBox = document.getElementById('cancel-tour-alert');
-    
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
-    alertBox.style.display = 'none';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
+    }
 
     try {
-        // Gọi API Hủy hàng loạt theo ID Giải Đấu
-        const response = await fetch(`${API_BASE_URL}/giai-dau/${pendingCancelTourId}/huy-lich`, {
+        const response = await fetch(`${API_BASE_URL}/giai-dau/${idGiaiDau}/huy-lich`, {
             method: 'PUT',
-            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-Socket-ID': window.Echo.socketId() }
+            headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'X-Socket-ID': window.Echo ? window.Echo.socketId() : ''
+            },
+            body: JSON.stringify({ ma_dat_sans: selectedIds })
         });
 
         const data = await response.json();
+        const finalModal = document.getElementById('cust-tour-final-confirm-modal');
+        if (finalModal) finalModal.style.display = 'none';
 
         if (response.ok && data.success) {
-            alertBox.textContent = data.message;
-            alertBox.className = 'modal-alert success';
-            alertBox.style.display = 'block';
-
-            // Đồng bộ tiền hoàn trả vào số dư Ví trên thanh Header
+            closeCancelTourModal();
             syncUserWallet();
-            
-            setTimeout(() => {
-                closeCancelTourModal();
-                loadMyBookingsData();
-                btn.disabled = false;
-                btn.innerHTML = 'Đồng ý Hủy Giải';
-            }, 2000);
+            loadMyBookingsData();
+            showToast(data.message || 'Hủy lịch giải đấu thành công!');
         } else {
-            btn.disabled = false;
-            btn.innerHTML = 'Đồng ý Hủy Giải';
             const errMsg = data.message || 'Có lỗi xảy ra!';
             if (isOverdueCancelError(errMsg)) {
                 closeCancelTourModal();
                 showCancelOverdueModal(errMsg, data);
             } else {
-                alertBox.textContent = errMsg;
-                alertBox.className = 'modal-alert error';
-                alertBox.style.display = 'block';
+                const alertBox = document.getElementById('cust-tour-cancel-alert');
+                if (alertBox) {
+                    alertBox.textContent = errMsg;
+                    alertBox.className = 'modal-alert error';
+                    alertBox.style.display = 'block';
+                }
             }
         }
     } catch (error) {
-        alertBox.textContent = 'Lỗi kết nối máy chủ!';
-        alertBox.className = 'modal-alert error';
-        alertBox.style.display = 'block';
-        btn.disabled = false;
-        btn.innerHTML = 'Đồng ý Hủy Giải';
+        const finalModal = document.getElementById('cust-tour-final-confirm-modal');
+        if (finalModal) finalModal.style.display = 'none';
+        const alertBox = document.getElementById('cust-tour-cancel-alert');
+        if (alertBox) {
+            alertBox.textContent = 'Lỗi kết nối máy chủ!';
+            alertBox.className = 'modal-alert error';
+            alertBox.style.display = 'block';
+        }
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fa-solid fa-check"></i> Chắc chắn hủy';
+        }
     }
 }
 
