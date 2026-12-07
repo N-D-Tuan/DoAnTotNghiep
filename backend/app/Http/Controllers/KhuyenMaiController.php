@@ -214,7 +214,8 @@ class KhuyenMaiController extends Controller
 
     /**
      * 3. DÀNH CHO ADMIN / QUẢN LÝ: Tạo mới mã khuyến mãi
-     *    (Nếu tạo mã cho riêng Khách hàng cá nhân -> Phát thông báo Realtime tới khách hàng đó)
+     *    - Hỗ trợ Admin tạo 1 lúc cho NHIỀU khách hàng cá nhân (danh_sach_khach_hang[])
+     *    - Phát thông báo Realtime tới từng khách hàng được tặng
      */
     public function store(Request $request)
     {
@@ -230,25 +231,21 @@ class KhuyenMaiController extends Controller
                     'message' => 'Mã khuyến mãi chỉ được chứa chữ cái không dấu và số viết liền (A-Z, 0-9)!'
                 ], 422);
             }
-            if (KhuyenMai::where('MaKhuyenMai', $cleanMaKM)->exists()) {
-                return response()->json([
-                    'success' => false,
-                    'message' => "Mã khuyến mãi [{$cleanMaKM}] đã tồn tại trên hệ thống! Vui lòng chọn mã khác."
-                ], 422);
-            }
         }
 
         $request->validate([
-            'TenKhuyenMai'         => 'required|string|max:255',
-            'MoTa'                 => 'nullable|string',
-            'MaNguoiDung'          => 'nullable|string|exists:NguoiDung,MaNguoiDung',
-            'LoaiKhuyenMai'        => 'required|in:PhanTram,CoDinh',
-            'GiaTri'               => 'required|numeric|min:1',
-            'GiaTriToiDa'          => 'nullable|numeric|min:0',
-            'GiaTriHoaDonToiThieu' => 'nullable|numeric|min:0',
-            'SoLuong'              => 'required|integer|min:1',
-            'NgayBatDau'           => 'required|date',
-            'NgayKetThuc'          => 'required|date|after_or_equal:NgayBatDau',
+            'TenKhuyenMai'           => 'required|string|max:255',
+            'MoTa'                   => 'nullable|string',
+            'MaNguoiDung'            => 'nullable|string|exists:NguoiDung,MaNguoiDung',
+            'danh_sach_khach_hang'   => 'nullable|array',
+            'danh_sach_khach_hang.*' => 'string|exists:NguoiDung,MaNguoiDung',
+            'LoaiKhuyenMai'          => 'required|in:PhanTram,CoDinh',
+            'GiaTri'                 => 'required|numeric|min:1',
+            'GiaTriToiDa'            => 'nullable|numeric|min:0',
+            'GiaTriHoaDonToiThieu'   => 'nullable|numeric|min:0',
+            'SoLuong'                => 'required|integer|min:1',
+            'NgayBatDau'             => 'required|date',
+            'NgayKetThuc'            => 'required|date|after_or_equal:NgayBatDau',
         ]);
 
         if ($request->LoaiKhuyenMai === 'PhanTram' && $request->GiaTri > 100) {
@@ -258,15 +255,142 @@ class KhuyenMaiController extends Controller
             ], 422);
         }
 
+        $giaTriToiDa = ($request->LoaiKhuyenMai === 'CoDinh')
+            ? $request->GiaTri
+            : ($request->GiaTriToiDa ?? 0);
+
+        $loaiDoiTuong = $request->input('loai_doi_tuong');
+
+        // =========================================================================
+        // NHÁNH 1: ADMIN TẠO MÃ TẶNG RIÊNG CHO 1 HOẶC NHIỀU KHÁCH HÀNG CÁ NHÂN
+        // =========================================================================
+        if ($userDangNhap->VaiTro === 'Admin' && $loaiDoiTuong === 'KHACH_HANG') {
+            $dsMaKH = $request->input('danh_sach_khach_hang', []);
+            if (!is_array($dsMaKH) || empty($dsMaKH)) {
+                $singleKH = $request->input('MaNguoiDung');
+                $dsMaKH = $singleKH ? [$singleKH] : [];
+            }
+            $dsMaKH = array_values(array_unique(array_filter(array_map('strval', $dsMaKH))));
+
+            if (empty($dsMaKH)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Vui lòng chọn ít nhất 1 Khách hàng để tặng mã!'
+                ], 422);
+            }
+
+            $khachHangs = NguoiDung::whereIn('MaNguoiDung', $dsMaKH)
+                ->where('VaiTro', 'KhachHang')
+                ->get();
+
+            if ($khachHangs->isEmpty()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Không tìm thấy khách hàng hợp lệ!'
+                ], 422);
+            }
+
+            // Nếu chỉ chọn 1 khách và có nhập mã thủ công -> kiểm tra trùng mã gốc
+            if ($khachHangs->count() === 1 && $cleanMaKM && KhuyenMai::where('MaKhuyenMai', $cleanMaKM)->exists()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => "Mã khuyến mãi [{$cleanMaKM}] đã tồn tại trên hệ thống! Vui lòng chọn mã khác."
+                ], 422);
+            }
+
+            $createdList = [];
+            \Illuminate\Support\Facades\DB::beginTransaction();
+            try {
+                foreach ($khachHangs as $kh) {
+                    $createData = [
+                        'MaNguoiDung'          => $kh->MaNguoiDung,
+                        'TenKhuyenMai'         => $request->TenKhuyenMai,
+                        'MoTa'                 => $request->MoTa,
+                        'LoaiKhuyenMai'        => $request->LoaiKhuyenMai,
+                        'GiaTri'               => $request->GiaTri,
+                        'GiaTriToiDa'          => $giaTriToiDa,
+                        'GiaTriHoaDonToiThieu' => $request->GiaTriHoaDonToiThieu ?? 0,
+                        'SoLuong'              => $request->SoLuong,
+                        'SoLuongDaDung'        => 0,
+                        'NgayBatDau'           => Carbon::parse($request->NgayBatDau)->format('Y-m-d H:i:s'),
+                        'NgayKetThuc'          => Carbon::parse($request->NgayKetThuc)->format('Y-m-d H:i:s'),
+                        'TrangThai'            => 'DangApDung',
+                    ];
+
+                    if ($cleanMaKM) {
+                        if ($khachHangs->count() === 1) {
+                            $createData['MaKhuyenMai'] = $cleanMaKM;
+                        } else {
+                            // Ghép tiền tố + Mã khách hàng để đảm bảo mỗi người có 1 mã duy nhất
+                            $baseCode = $cleanMaKM . strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $kh->MaNguoiDung));
+                            $finalCode = $baseCode;
+                            $suffix = 2;
+                            while (KhuyenMai::where('MaKhuyenMai', $finalCode)->exists()) {
+                                $finalCode = $baseCode . $suffix;
+                                $suffix++;
+                            }
+                            $createData['MaKhuyenMai'] = $finalCode;
+                        }
+                    }
+
+                    $km = KhuyenMai::create($createData);
+                    $createdList[] = $km;
+
+                    // Tạo thông báo cho từng khách hàng
+                    $mucGiamText = ($km->LoaiKhuyenMai === 'PhanTram')
+                        ? ("giảm " . (int) $km->GiaTri . "% (tối đa " . number_format($km->GiaTriToiDa, 0, ',', '.') . "đ)")
+                        : ("giảm trực tiếp " . number_format($km->GiaTri, 0, ',', '.') . "đ");
+                    $donToiThieuText = ((float) $km->GiaTriHoaDonToiThieu > 0)
+                        ? (" cho đơn đặt sân từ " . number_format($km->GiaTriHoaDonToiThieu, 0, ',', '.') . "đ")
+                        : "";
+                    $hanDungText = Carbon::parse($km->NgayKetThuc)->format('d/m/Y');
+
+                    ThongBao::create([
+                        'MaNguoiDung'  => $kh->MaNguoiDung,
+                        'TieuDe'       => '🎁 Bạn vừa nhận được mã ưu đãi dành riêng!',
+                        'NoiDung'      => "Hệ thống vừa tặng riêng cho bạn mã khuyến mãi #{$km->MaKhuyenMai} ({$km->TenKhuyenMai}) - {$mucGiamText}{$donToiThieuText}. Hạn sử dụng đến {$hanDungText}. Hãy áp dụng ngay khi đặt sân nhé!",
+                        'LoaiThongBao' => 'HeThong'
+                    ]);
+                }
+
+                \Illuminate\Support\Facades\DB::commit();
+
+                // Phát tín hiệu Realtime tới từng khách hàng
+                foreach ($khachHangs as $kh) {
+                    broadcast(new \App\Events\UserDataUpdated($kh->MaNguoiDung))->toOthers();
+                }
+                broadcast(new \App\Events\AdminDataUpdated())->toOthers();
+                broadcast(new \App\Events\SystemDataUpdated())->toOthers();
+
+                $soLuongTao = count($createdList);
+                return response()->json([
+                    'success' => true,
+                    'message' => $soLuongTao > 1
+                        ? "Đã tạo & gửi tặng thành công {$soLuongTao} mã khuyến mãi cho {$soLuongTao} khách hàng!"
+                        : 'Tạo chương trình khuyến mãi thành công!',
+                    'data'    => $soLuongTao === 1 ? $createdList[0] : $createdList
+                ]);
+            } catch (\Exception $e) {
+                \Illuminate\Support\Facades\DB::rollBack();
+                return response()->json(['success' => false, 'message' => 'Lỗi tạo khuyến mãi: ' . $e->getMessage()], 500);
+            }
+        }
+
+        // =========================================================================
+        // NHÁNH 2: MÃ TOÀN HỆ THỐNG HOẶC MÃ RIÊNG CỤM SÂN (GIỮ NGUYÊN LOGIC CŨ)
+        // =========================================================================
+        if ($cleanMaKM && KhuyenMai::where('MaKhuyenMai', $cleanMaKM)->exists()) {
+            return response()->json([
+                'success' => false,
+                'message' => "Mã khuyến mãi [{$cleanMaKM}] đã tồn tại trên hệ thống! Vui lòng chọn mã khác."
+            ], 422);
+        }
+
         try {
             $maNguoiDungLuu = $this->xacDinhMaNguoiDungKhuyenMai($request, $userDangNhap);
         } catch (\Exception $ex) {
             return response()->json(['success' => false, 'message' => $ex->getMessage()], 422);
         }
-
-        $giaTriToiDa = ($request->LoaiKhuyenMai === 'CoDinh')
-            ? $request->GiaTri
-            : ($request->GiaTriToiDa ?? 0);
 
         $createData = [
             'MaNguoiDung'          => $maNguoiDungLuu,
@@ -288,29 +412,6 @@ class KhuyenMaiController extends Controller
         }
 
         $km = KhuyenMai::create($createData);
-
-        // PHÁT THÔNG BÁO NẾU MÃ ĐƯỢC TẶNG RIÊNG CHO KHÁCH HÀNG CÁ NHÂN
-        if ($maNguoiDungLuu) {
-            $nguoiNhan = NguoiDung::find($maNguoiDungLuu);
-            if ($nguoiNhan && $nguoiNhan->VaiTro === 'KhachHang') {
-                $mucGiamText = ($km->LoaiKhuyenMai === 'PhanTram')
-                    ? ("giảm " . (int) $km->GiaTri . "% (tối đa " . number_format($km->GiaTriToiDa, 0, ',', '.') . "đ)")
-                    : ("giảm trực tiếp " . number_format($km->GiaTri, 0, ',', '.') . "đ");
-                $donToiThieuText = ((float) $km->GiaTriHoaDonToiThieu > 0)
-                    ? (" cho đơn đặt sân từ " . number_format($km->GiaTriHoaDonToiThieu, 0, ',', '.') . "đ")
-                    : "";
-                $hanDungText = Carbon::parse($km->NgayKetThuc)->format('d/m/Y');
-
-                ThongBao::create([
-                    'MaNguoiDung'  => $nguoiNhan->MaNguoiDung,
-                    'TieuDe'       => '🎁 Bạn vừa nhận được mã ưu đãi dành riêng!',
-                    'NoiDung'      => "Hệ thống vừa tặng riêng cho bạn mã khuyến mãi #{$km->MaKhuyenMai} ({$km->TenKhuyenMai}) - {$mucGiamText}{$donToiThieuText}. Hạn sử dụng đến {$hanDungText}. Hãy áp dụng ngay khi đặt sân nhé!",
-                    'LoaiThongBao' => 'HeThong'
-                ]);
-
-                broadcast(new \App\Events\UserDataUpdated($nguoiNhan->MaNguoiDung))->toOthers();
-            }
-        }
 
         broadcast(new \App\Events\AdminDataUpdated())->toOthers();
         broadcast(new \App\Events\SystemDataUpdated())->toOthers();

@@ -9398,6 +9398,30 @@ window.togglePromoTargetScope = function() {
     if (groupKhachHang) groupKhachHang.style.display = (scope === 'KHACH_HANG') ? 'block' : 'none';
 };
 
+window.filterPromoCustomerCheckboxes = function(keyword) {
+    const kw = (keyword || '').toLowerCase().trim();
+    document.querySelectorAll('#promo-cust-checkbox-list .promo-cust-item').forEach(el => {
+        const text = el.getAttribute('data-search') || '';
+        el.style.display = text.includes(kw) ? 'flex' : 'none';
+    });
+};
+
+window.toggleAllPromoCustomers = function(checked) {
+    document.querySelectorAll('#promo-cust-checkbox-list .promo-cust-item').forEach(el => {
+        if (el.style.display !== 'none') {
+            const cb = el.querySelector('.promo-cust-cb');
+            if (cb) cb.checked = checked;
+        }
+    });
+    updatePromoCustomerSelectedCount();
+};
+
+window.updatePromoCustomerSelectedCount = function() {
+    const count = document.querySelectorAll('#promo-cust-checkbox-list .promo-cust-cb:checked').length;
+    const countEl = document.getElementById('promo-cust-selected-count');
+    if (countEl) countEl.textContent = count;
+};
+
 window.openPromoModal = async function(km = null) {
     editingPromoId = km ? km.MaKhuyenMai : null;
     isPromoCodeModalDuplicate = false;
@@ -9451,12 +9475,40 @@ window.openPromoModal = async function(km = null) {
             return `<option value="${maQL}" ${selected}>${tenCS} (Quản lý: ${ql.HoTen} - #${maQL})</option>`;
         }).join('');
 
-        const customerOptions = `<option value="">-- Chọn khách hàng nhận mã --</option>` +
-            adminCustomersListCache.map(c => {
-                const ma = c.MaNguoiDung || c.ID;
-                const selected = (km && km.MaNguoiDung === ma) ? 'selected' : '';
-                return `<option value="${ma}" ${selected}>${c.HoTen} (${c.SoDienThoai} - Mã: ${ma})</option>`;
-            }).join('');
+        const customerPickerHtml = km ? `
+            <select id="km-nguoidung" class="form-control">
+                <option value="">-- Chọn khách hàng nhận mã --</option>
+                ${adminCustomersListCache.map(c => {
+                    const ma = c.MaNguoiDung || c.ID;
+                    const selected = (km.MaNguoiDung === ma) ? 'selected' : '';
+                    return `<option value="${ma}" ${selected}>${c.HoTen} (${c.SoDienThoai} - Mã: ${ma})</option>`;
+                }).join('')}
+            </select>
+        ` : `
+            <div style="border: 1px solid #cbd5e1; border-radius: 10px; background: #f8fafc; overflow: hidden;">
+                <div style="padding: 8px 10px; background: #ffffff; border-bottom: 1px solid #e2e8f0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                    <input type="text" id="promo-cust-search" class="form-control" placeholder="Tìm tên, SĐT, mã khách..." oninput="filterPromoCustomerCheckboxes(this.value)" style="flex: 1; min-width: 150px; height: 32px; font-size: 0.84rem;">
+                    <button type="button" onclick="toggleAllPromoCustomers(true)" style="padding: 4px 10px; font-size: 0.78rem; font-weight: 700; border-radius: 6px; border: 1px solid #86efac; background: #f0fdf4; color: #15803d; cursor: pointer;">Chọn tất cả</button>
+                    <button type="button" onclick="toggleAllPromoCustomers(false)" style="padding: 4px 10px; font-size: 0.78rem; font-weight: 600; border-radius: 6px; border: 1px solid #cbd5e1; background: #ffffff; color: #64748b; cursor: pointer;">Bỏ chọn</button>
+                </div>
+                <div id="promo-cust-checkbox-list" style="max-height: 180px; overflow-y: auto; padding: 6px 10px;">
+                    ${adminCustomersListCache.map(c => {
+                        const ma = c.MaNguoiDung || c.ID;
+                        const searchKey = `${c.HoTen || ''} ${c.SoDienThoai || ''} ${ma}`.toLowerCase();
+                        return `
+                            <label class="promo-cust-item" data-search="${searchKey}" style="display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 0.86rem; margin-bottom: 2px;" onmouseover="this.style.background='#eef2ff'" onmouseout="this.style.background='transparent'">
+                                <input type="checkbox" class="promo-cust-cb" value="${ma}" onchange="updatePromoCustomerSelectedCount()" style="width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer;">
+                                <span><strong>${c.HoTen}</strong> <span style="color: #64748b; font-size: 0.8rem;">(${c.SoDienThoai} - Mã: ${ma})</span></span>
+                            </label>
+                        `;
+                    }).join('')}
+                </div>
+                <div style="padding: 6px 12px; background: #ecfdf5; border-top: 1px solid #bbf7d0; font-size: 0.8rem; color: #065f46; display: flex; justify-content: space-between;">
+                    <span>Đã chọn: <strong id="promo-cust-selected-count">0</strong> khách hàng</span>
+                    <span style="font-style: italic;">Mỗi người sẽ nhận 1 mã riêng với đủ số lượng lượt dùng</span>
+                </div>
+            </div>
+        `;
 
         scopeSectionHtml = `
             <div class="form-group">
@@ -9464,7 +9516,7 @@ window.openPromoModal = async function(km = null) {
                 <select id="km-phamvi" class="form-control" onchange="togglePromoTargetScope()" style="font-weight: 600;">
                     <option value="HE_THONG" ${currentScope === 'HE_THONG' ? 'selected' : ''}>Toàn hệ thống (Áp dụng mọi cụm sân)</option>
                     <option value="CUM_SAN" ${currentScope === 'CUM_SAN' ? 'selected' : ''}>Riêng cho từng Cụm sân</option>
-                    <option value="KHACH_HANG" ${currentScope === 'KHACH_HANG' ? 'selected' : ''}>Tặng riêng cho 1 Khách hàng cá nhân</option>
+                    <option value="KHACH_HANG" ${currentScope === 'KHACH_HANG' ? 'selected' : ''}>Tặng riêng cho Khách hàng cá nhân (1 hoặc nhiều người)</option>
                 </select>
             </div>
 
@@ -9478,10 +9530,8 @@ window.openPromoModal = async function(km = null) {
 
             <div class="form-group" id="km-group-khachhang" style="display: none;">
                 <label>Chọn Khách hàng được tặng riêng <span style="color:red;">*</span></label>
-                <select id="km-nguoidung" class="form-control">
-                    ${customerOptions}
-                </select>
-                <small style="color: #64748b;">Hệ thống sẽ tự động gửi thông báo ưu đãi đến khách hàng được chọn.</small>
+                ${customerPickerHtml}
+                <small style="color: #64748b; display: block; margin-top: 4px;">Hệ thống sẽ tự động gửi thông báo ưu đãi đến tất cả khách hàng được chọn.</small>
             </div>
         `;
     } else {
@@ -9668,15 +9718,26 @@ window.savePromoAdmin = async function() {
     }
 
     let maND = null;
+    let danhSachKhachHang = [];
+
     if (phamVi === 'CUM_SAN') {
         maND = document.getElementById('km-cumsan-manager')?.value || null;
         if (!maND) {
             return showSystemModal('Chưa chọn Cụm sân', 'Vui lòng chọn Cụm sân áp dụng khuyến mãi!', 'error');
         }
     } else if (phamVi === 'KHACH_HANG') {
-        maND = document.getElementById('km-nguoidung')?.value || null;
-        if (!maND) {
-            return showSystemModal('Chưa chọn Khách hàng', 'Vui lòng chọn Khách hàng được tặng mã khuyến mãi!', 'error');
+        if (!editingPromoId) {
+            danhSachKhachHang = Array.from(document.querySelectorAll('#promo-cust-checkbox-list .promo-cust-cb:checked'))
+                .map(cb => cb.value);
+            if (danhSachKhachHang.length === 0) {
+                return showSystemModal('Chưa chọn Khách hàng', 'Vui lòng tích chọn ít nhất 1 Khách hàng được tặng mã khuyến mãi!', 'error');
+            }
+            maND = danhSachKhachHang[0];
+        } else {
+            maND = document.getElementById('km-nguoidung')?.value || null;
+            if (!maND) {
+                return showSystemModal('Chưa chọn Khách hàng', 'Vui lòng chọn Khách hàng được tặng mã khuyến mãi!', 'error');
+            }
         }
     }
 
@@ -9707,6 +9768,10 @@ window.savePromoAdmin = async function() {
 
         if (customMaKM !== '') {
             payload.MaKhuyenMai = customMaKM;
+        }
+
+        if (danhSachKhachHang.length > 0) {
+            payload.danh_sach_khach_hang = danhSachKhachHang;
         }
 
         const res = await fetch(url, {
