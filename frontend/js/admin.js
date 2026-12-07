@@ -3437,9 +3437,44 @@ window.openConfirmStatusActionAdmin = function(trangThai) {
     const isComplete = trangThai === 'HoanThanh';
     const isQuanLy = currentUser.VaiTro === 'QuanLySan';
     const item = allDatSanData.find(b => String(b.ID) === String(pendingDSId) || String(b.MaDatSan) === String(pendingDSId));
+
     const donGiaGoc = item ? Number(item.TongTien || 0) : 0;
     const tienCoc = item ? Number(item.TienCoc || 0) : 0;
-    const maxDiscount = Math.max(0, donGiaGoc - tienCoc);
+
+    // 1. Tính số tiền khuyến mãi phân bổ cho ca này (nếu hóa đơn có áp mã KM)
+    let giamKMPhanBo = 0;
+    if (item && item.MaHoaDonDatSan) {
+        const hdObj = item.hoa_don_dat_san || item.hoaDonDatSan || null;
+        const kmObj = hdObj ? (hdObj.khuyen_mai || hdObj.khuyenMai || null) : null;
+        const activeInHD = allDatSanData.filter(b =>
+            String(b.MaHoaDonDatSan) === String(item.MaHoaDonDatSan) &&
+            (b.TrangThai === 'DaCoc' || b.TrangThai === 'HoanThanh')
+        );
+        const tongGocHD = activeInHD.reduce((s, b) => s + Number(b.TongTien || 0), 0);
+
+        if (hdObj && hdObj.MaKhuyenMai && kmObj && tongGocHD >= Number(kmObj.GiaTriHoaDonToiThieu || 0)) {
+            let tongGiamHD = 0;
+            if (kmObj.LoaiKhuyenMai === 'PhanTram') {
+                tongGiamHD = Math.round(tongGocHD * (Number(kmObj.GiaTri || 0) / 100));
+                if (Number(kmObj.GiaTriToiDa || 0) > 0 && tongGiamHD > Number(kmObj.GiaTriToiDa)) {
+                    tongGiamHD = Number(kmObj.GiaTriToiDa);
+                }
+            } else {
+                tongGiamHD = Number(kmObj.GiaTri || 0);
+            }
+            tongGiamHD = Math.min(tongGocHD, tongGiamHD);
+            giamKMPhanBo = tongGocHD > 0 ? Math.round(tongGiamHD * (donGiaGoc / tongGocHD)) : 0;
+        }
+    }
+
+    // 2. Tính Tổng tiền ca (đã trừ KM + đã cộng VAT 8%) và số tiền Còn thu thực tế
+    const giaSauKM = Math.max(0, donGiaGoc - giamKMPhanBo);
+    const vatHienTai = Math.floor((giaSauKM * 0.08) / 1000) * 1000;
+    const tongCaGomVAT = giaSauKM + vatHienTai;
+    const conThuThucTe = Math.max(0, tongCaGomVAT - tienCoc); // VD: 270.000 - 90.000 = 180.000đ
+
+    // Lưu tạm để hàm confirmFinalStatusAdmin quy đổi chính xác khi gửi API
+    window._adminIncidentCalc = { giaSauKM, tongCaGomVAT, tienCoc, conThuThucTe };
 
     const incidentDiscountHtml = (isComplete && isQuanLy && item) ? `
         <div style="text-align: left; margin-bottom: 18px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 12px 14px;">
@@ -3449,24 +3484,26 @@ window.openConfirmStatusActionAdmin = function(trangThai) {
             </label>
 
             <div id="adm-incident-box" style="display: none; margin-top: 12px; padding-top: 10px; border-top: 1px dashed #fcd34d;">
-                <div style="font-size: 0.8rem; color: #64748b; margin-bottom: 8px;">
-                    Giá ca gốc: <strong>${donGiaGoc.toLocaleString('vi-VN')}đ</strong> | Đã cọc: <strong>${tienCoc.toLocaleString('vi-VN')}đ</strong> | Giảm tối đa: <strong style="color:#ea580c;">${maxDiscount.toLocaleString('vi-VN')}đ</strong>
+                <div style="font-size: 0.8rem; color: #64748b; margin-bottom: 8px; line-height: 1.5;">
+                    Tổng ca (gồm VAT): <strong style="color:#0f172a;">${tongCaGomVAT.toLocaleString('vi-VN')}đ</strong>
+                    | Đã cọc: <strong>${tienCoc.toLocaleString('vi-VN')}đ</strong>
+                    | Còn thu (Giảm tối đa): <strong style="color:#ea580c;">${conThuThucTe.toLocaleString('vi-VN')}đ</strong>
                 </div>
 
-                <!-- 3 nút chọn nhanh -->
+                <!-- 3 nút chọn nhanh tính trên số tiền còn thu / tổng ca -->
                 <div style="display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap;">
-                    <button type="button" onclick="setAdminIncidentDiscount(${Math.min(maxDiscount, Math.round(donGiaGoc * 0.3))}, ${donGiaGoc}, ${maxDiscount})" style="padding: 4px 10px; font-size: 0.78rem; border-radius: 6px; border: 1px solid #fdba74; background: #fff; color: #c2410c; font-weight: 700; cursor: pointer;">Giảm 30%</button>
-                    <button type="button" onclick="setAdminIncidentDiscount(${Math.min(maxDiscount, Math.round(donGiaGoc * 0.5))}, ${donGiaGoc}, ${maxDiscount})" style="padding: 4px 10px; font-size: 0.78rem; border-radius: 6px; border: 1px solid #fdba74; background: #fff; color: #c2410c; font-weight: 700; cursor: pointer;">Giảm 50%</button>
-                    <button type="button" onclick="setAdminIncidentDiscount(${maxDiscount}, ${donGiaGoc}, ${maxDiscount})" style="padding: 4px 10px; font-size: 0.78rem; border-radius: 6px; border: 1px solid #fca5a5; background: #fef2f2; color: #dc2626; font-weight: 700; cursor: pointer;">Miễn phần còn lại</button>
+                    <button type="button" onclick="setAdminIncidentDiscount(${Math.min(conThuThucTe, Math.round(tongCaGomVAT * 0.3))})" style="padding: 4px 10px; font-size: 0.78rem; border-radius: 6px; border: 1px solid #fdba74; background: #fff; color: #c2410c; font-weight: 700; cursor: pointer;">Giảm 30%</button>
+                    <button type="button" onclick="setAdminIncidentDiscount(${Math.min(conThuThucTe, Math.round(tongCaGomVAT * 0.5))})" style="padding: 4px 10px; font-size: 0.78rem; border-radius: 6px; border: 1px solid #fdba74; background: #fff; color: #c2410c; font-weight: 700; cursor: pointer;">Giảm 50%</button>
+                    <button type="button" onclick="setAdminIncidentDiscount(${conThuThucTe})" style="padding: 4px 10px; font-size: 0.78rem; border-radius: 6px; border: 1px solid #fca5a5; background: #fef2f2; color: #dc2626; font-weight: 700; cursor: pointer;">Miễn phần còn lại</button>
                 </div>
 
                 <div class="form-group" style="margin-bottom: 10px;">
                     <label style="font-size: 0.82rem; font-weight: 700; color: #334155; display: block; margin-bottom: 4px;">Số tiền giảm cụ thể (VNĐ)</label>
-                    <input type="number" id="adm-incident-discount" class="form-control" min="0" max="${maxDiscount}" step="1000" value="0" oninput="updateAdminIncidentPreview(${donGiaGoc}, ${maxDiscount})" style="height: 36px; font-weight: 700; color: #dc2626;">
+                    <input type="number" id="adm-incident-discount" class="form-control" min="0" max="${conThuThucTe}" step="1000" value="0" oninput="updateAdminIncidentPreview()" style="height: 36px; font-weight: 700; color: #dc2626;">
                 </div>
 
                 <div id="adm-incident-preview" style="font-size: 0.82rem; color: #047857; font-weight: 700; margin-bottom: 10px;">
-                    Giá ca sau giảm: ${donGiaGoc.toLocaleString('vi-VN')}đ
+                    Tổng hóa đơn mới: ${tongCaGomVAT.toLocaleString('vi-VN')}đ | Còn thu tại sân: ${conThuThucTe.toLocaleString('vi-VN')}đ
                 </div>
 
                 <div class="form-group" style="margin-bottom: 0;">
@@ -3493,7 +3530,7 @@ window.openConfirmStatusActionAdmin = function(trangThai) {
             ${incidentDiscountHtml}
             <div style="display: flex; gap: 10px; justify-content: center;">
                 <button type="button" class="btn-outline" style="flex: 1; padding: 10px;" onclick="document.getElementById('ds-final-status-confirm-modal').style.display='none'">Hủy bỏ</button>
-                <button type="button" class="btn-primary" style="flex: 1.2; padding: 10px; background: ${isComplete ? '#10b981' : '#ea580c'}; border-color: ${isComplete ? '#10b981' : '#ea580c'};" onclick="confirmFinalStatusAdmin('${trangThai}', ${maxDiscount})">
+                <button type="button" class="btn-primary" style="flex: 1.2; padding: 10px; background: ${isComplete ? '#10b981' : '#ea580c'}; border-color: ${isComplete ? '#10b981' : '#ea580c'};" onclick="confirmFinalStatusAdmin('${trangThai}', ${conThuThucTe})">
                     Đồng ý xác nhận
                 </button>
             </div>
@@ -3502,44 +3539,57 @@ window.openConfirmStatusActionAdmin = function(trangThai) {
     modal.style.display = 'flex';
 };
 
-window.toggleAdminIncidentDiscountBox = function() {
-    const checked = document.getElementById('adm-incident-toggle')?.checked;
-    const box = document.getElementById('adm-incident-box');
-    if (box) box.style.display = checked ? 'block' : 'none';
-};
-
-window.setAdminIncidentDiscount = function(amount, donGiaGoc, maxDiscount) {
+window.setAdminIncidentDiscount = function(amount) {
+    const calc = window._adminIncidentCalc || { conThuThucTe: 0 };
     const input = document.getElementById('adm-incident-discount');
     if (input) {
-        input.value = Math.min(maxDiscount, Math.max(0, amount));
-        updateAdminIncidentPreview(donGiaGoc, maxDiscount);
+        input.value = Math.min(calc.conThuThucTe, Math.max(0, amount));
+        updateAdminIncidentPreview();
     }
 };
 
-window.updateAdminIncidentPreview = function(donGiaGoc, maxDiscount) {
+window.updateAdminIncidentPreview = function() {
+    const calc = window._adminIncidentCalc;
     const input = document.getElementById('adm-incident-discount');
     const preview = document.getElementById('adm-incident-preview');
-    if (!input || !preview) return;
+    if (!calc || !input || !preview) return;
+
     let val = Number(input.value || 0);
-    if (val > maxDiscount) val = maxDiscount;
+    if (val > calc.conThuThucTe) val = calc.conThuThucTe;
     if (val < 0) val = 0;
-    const giaMoi = Math.max(0, donGiaGoc - val);
-    preview.innerHTML = `Giá ca sau giảm: <span style="color:#0b5d3b;">${giaMoi.toLocaleString('vi-VN')}đ</span> (Đã giảm ${val.toLocaleString('vi-VN')}đ &bull; Thuế VAT 8% sẽ tự động tính lại trên giá mới)`;
+
+    const tongMoi = Math.max(calc.tienCoc, calc.tongCaGomVAT - val);
+    const conThuMoi = Math.max(0, tongMoi - calc.tienCoc);
+    preview.innerHTML = `Tổng hóa đơn mới: <span style="color:#0b5d3b;">${tongMoi.toLocaleString('vi-VN')}đ</span> | Còn thu tại sân: <span style="color:#ea580c;">${conThuMoi.toLocaleString('vi-VN')}đ</span>`;
 };
 
 window.confirmFinalStatusAdmin = async function(trangThai, maxDiscount, btnEl = null) {
-    let giamGiaSuCo = 0;
+    let giamGiaGuiLenServer = 0;
     let lyDoSuCo = '';
 
     if (trangThai === 'HoanThanh' && document.getElementById('adm-incident-toggle')?.checked) {
-        giamGiaSuCo = Number(document.getElementById('adm-incident-discount')?.value || 0);
+        const giamThucThu = Number(document.getElementById('adm-incident-discount')?.value || 0);
         lyDoSuCo = document.getElementById('adm-incident-reason')?.value.trim() || '';
 
-        if (giamGiaSuCo > maxDiscount) {
+        if (giamThucThu > maxDiscount) {
             return showSystemModal('Vượt mức giảm', `Số tiền giảm không được vượt quá ${maxDiscount.toLocaleString('vi-VN')}đ!`, 'error');
         }
-        if (giamGiaSuCo > 0 && !lyDoSuCo) {
+        if (giamThucThu > 0 && !lyDoSuCo) {
             return showSystemModal('Thiếu lý do', 'Vui lòng nhập lý do sự cố khi giảm giá trực tiếp!', 'error');
+        }
+
+        // Quy đổi ngầm từ số tiền giảm thực thu (đã gồm VAT) sang số tiền giảm trên giá sân gốc trước VAT
+        if (giamThucThu > 0 && window._adminIncidentCalc) {
+            const { giaSauKM, tongCaGomVAT, tienCoc } = window._adminIncidentCalc;
+            const targetTotal = Math.max(tienCoc, tongCaGomVAT - giamThucThu);
+
+            let targetGiaSauKM = Math.min(giaSauKM, targetTotal);
+            while (targetGiaSauKM > 0) {
+                const vat = Math.floor((targetGiaSauKM * 0.08) / 1000) * 1000;
+                if (targetGiaSauKM + vat <= targetTotal) break;
+                targetGiaSauKM -= 1000;
+            }
+            giamGiaGuiLenServer = Math.max(0, giaSauKM - targetGiaSauKM);
         }
     }
 
@@ -3551,11 +3601,17 @@ window.confirmFinalStatusAdmin = async function(trangThai, maxDiscount, btnEl = 
     setModalCancelDisabled('ds-final-status-confirm-modal', true);
 
     try {
-        await executeCapNhatDatSan(trangThai, null, null, giamGiaSuCo, lyDoSuCo);
+        await executeCapNhatDatSan(trangThai, null, null, giamGiaGuiLenServer, lyDoSuCo);
     } finally {
         setModalCancelDisabled('ds-final-status-confirm-modal', false);
         document.getElementById('ds-final-status-confirm-modal').style.display = 'none';
     }
+};
+
+window.toggleAdminIncidentDiscountBox = function() {
+    const checked = document.getElementById('adm-incident-toggle')?.checked;
+    const box = document.getElementById('adm-incident-box');
+    if (box) box.style.display = checked ? 'block' : 'none';
 };
 
 async function executeCapNhatDatSan(trangThai, otp = null, customAlertBox = null, giamGiaSuCo = 0, lyDoSuCo = '') {
@@ -9008,10 +9064,10 @@ async function renderQuanLyKhuyenMai() {
         <option value="All">Tất cả phạm vi</option>
         <option value="HE_THONG">Toàn hệ thống</option>
         <option value="CUM_SAN">Cụm sân của tôi</option>
+        <option value="KHACH_HANG">Đền bù khách hàng</option>
     ` : `
         <option value="All">Tất cả phạm vi</option>
         <option value="HE_THONG">Toàn hệ thống</option>
-        <option value="CUM_SAN">Theo Cụm sân</option>
         <option value="KHACH_HANG">Tặng khách hàng</option>
     `;
 
@@ -9161,9 +9217,11 @@ function applyPromoFiltersAndRender() {
     const filtered = allAdminPromos.filter(km => {
         const phamVi = km.pham_vi || (!km.MaNguoiDung ? 'HE_THONG' : (km.nguoi_dung?.VaiTro === 'QuanLySan' ? 'CUM_SAN' : 'KHACH_HANG'));
 
-        // Quản lý sân chỉ xem được mã Toàn hệ thống (HE_THONG) và mã Cụm sân của mình (CUM_SAN)
+        // Quản lý sân xem được: Toàn hệ thống, Cụm sân của mình, và Voucher đền bù thuộc Cụm sân của mình
         if (isQuanLy) {
-            if (phamVi === 'KHACH_HANG') return false;
+            if (phamVi === 'KHACH_HANG' && String(km.ma_cum_san_ap_dung || '') !== myCumSan) {
+                return false;
+            }
             if (phamVi === 'CUM_SAN' && String(km.ma_cum_san_ap_dung || km.nguoi_dung?.MaCumSan) !== myCumSan) {
                 return false;
             }
@@ -9226,7 +9284,8 @@ function renderAdminPromosTable(data) {
             const tenCS = km.ten_cum_san_ap_dung || km.nguoi_dung?.cum_san?.TenCumSan || ('Cụm sân #' + (km.nguoi_dung?.MaCumSan || ''));
             doiTuongHtml = `<span style="background: #fffbeb; color: #b45309; border: 1px solid #fde68a; padding: 4px 10px; border-radius: 6px; font-size: 0.8rem; font-weight: 600; display: inline-block; white-space: nowrap;">${tenCS}</span>`;
         } else {
-            doiTuongHtml = `<span style="background: #faf5ff; color: #7e22ce; border: 1px solid #e9d5ff; padding: 4px 10px; border-radius: 6px; font-size: 0.8rem; font-weight: 600; display: inline-block; white-space: nowrap;">KH: ${km.nguoi_dung?.HoTen || km.MaNguoiDung}</span>`;
+            const subCluster = km.ten_cum_san_ap_dung ? ` (${km.ten_cum_san_ap_dung})` : '';
+            doiTuongHtml = `<span style="background: #faf5ff; color: #7e22ce; border: 1px solid #e9d5ff; padding: 4px 10px; border-radius: 6px; font-size: 0.8rem; font-weight: 600; display: inline-block; white-space: nowrap;">KH: ${km.nguoi_dung?.HoTen || km.MaNguoiDung}${subCluster}</span>`;
         }
 
         const startStr = km.NgayBatDau ? km.NgayBatDau.substring(0, 10).split('-').reverse().join('/') : '';
@@ -9241,7 +9300,7 @@ function renderAdminPromosTable(data) {
         const safeJson = JSON.stringify(km).replace(/'/g, "\\'");
         const safeTenKM = (km.TenKhuyenMai || '').replace(/'/g, "\\'");
 
-        // Quản lý sân chỉ được Sửa/Xóa mã của Cụm sân mình; với mã Toàn hệ thống chỉ được xem
+        // Quản lý sân chỉ được Sửa/Xóa mã của Cụm sân mình; với mã Toàn hệ thống hoặc Voucher đền bù chỉ được xem
         let canModify = true;
         if (isQuanLy) {
             if (phamVi !== 'CUM_SAN' || String(km.ma_cum_san_ap_dung || km.nguoi_dung?.MaCumSan) !== myCumSan) {
@@ -9339,13 +9398,30 @@ window.togglePromoTargetScope = function() {
     if (groupKhachHang) groupKhachHang.style.display = (scope === 'KHACH_HANG') ? 'block' : 'none';
 };
 
-window.openPromoModal = function(km = null) {
+window.openPromoModal = async function(km = null) {
     editingPromoId = km ? km.MaKhuyenMai : null;
     isPromoCodeModalDuplicate = false;
 
     const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user')) || {};
     const isAdmin = currentUser.VaiTro === 'Admin';
     const myManagerId = currentUser.MaNguoiDung || currentUser.ID;
+
+    if (isAdmin && (adminClusterManagersCache.length === 0 || adminCustomersListCache.length === 0)) {
+        try {
+            const [promoRes, usersRes] = await Promise.all([
+                adminClusterManagersCache.length === 0 ? fetch(`${API_BASE_URL}/admin/khuyen-mai`).then(r => r.json()) : Promise.resolve(null),
+                adminCustomersListCache.length === 0 ? fetch(`${API_BASE_URL}/admin/khach-hang`).then(r => r.json()) : Promise.resolve(null)
+            ]);
+            if (promoRes && promoRes.success) {
+                adminClusterManagersCache = promoRes.danh_sach_quan_ly_cum || [];
+            }
+            if (usersRes && usersRes.success) {
+                adminCustomersListCache = (usersRes.data || []).filter(u => u.VaiTro === 'KhachHang');
+            }
+        } catch (e) {
+            console.error('Lỗi tải danh sách đối tượng khuyến mãi:', e);
+        }
+    }
 
     let modal = document.getElementById('admin-promo-modal');
     if (!modal) {

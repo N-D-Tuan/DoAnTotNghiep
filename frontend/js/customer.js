@@ -830,7 +830,8 @@ function evaluatePromotionForCluster(promo, clusterId = null) {
     const minOrder = Number(promo.GiaTriHoaDonToiThieu || 0);
 
     // TRƯỜNG HỢP 1: MÃ TOÀN HỆ THỐNG HOẶC MÃ CÁ NHÂN KHÁCH HÀNG -> Xét trên Tổng tiền toàn giỏ hàng!
-    if (phamVi === 'HE_THONG' || phamVi === 'KHACH_HANG') {
+    const hasClusterLimit = Boolean(promo.ma_cum_san_ap_dung);
+    if (phamVi === 'HE_THONG' || (phamVi === 'KHACH_HANG' && !hasClusterLimit)) {
         const applicableAmount = totalCartAmount;
         const isEligible = applicableAmount > 0 && applicableAmount >= minOrder;
         const needMore = Math.max(0, minOrder - applicableAmount);
@@ -1051,35 +1052,24 @@ async function fetchAvailablePromotions(tongTienSan = 0) {
     }
 }
 
-async function openCartModal() {
-    const modal = document.getElementById('cart-modal');
-    const modalContent = modal ? modal.querySelector('.modal-content') : null;
-    if (modalContent) {
-        modalContent.style.maxWidth = '740px';
-        modalContent.style.width = '95%';
-    }
-    const modalList = document.getElementById('modal-cart-list');
-    const alertBox = document.getElementById('cart-alert');
-    if (alertBox) alertBox.style.display = 'none';
+let isLoadingCartExtras = false;
 
-    initialBookingPurpose = currentBookingPurpose;
+function renderCartModalContent() {
+    const modal = document.getElementById('cart-modal');
+    const modalList = document.getElementById('modal-cart-list');
+    if (!modal || !modalList) return;
 
     let totalAmount = selectedSlots.reduce((sum, s) => sum + Number(s.price), 0);
 
-    await Promise.all([
-        loadUserTournaments(),
-        fetchAvailablePromotions(totalAmount)
-    ]);
-    
     let activeClusterId = currentClusterId;
     if (!activeClusterId && selectedSlots.length > 0) {
         activeClusterId = selectedSlots[0].clusterId;
     }
 
-    const validTournaments = activeClusterId 
-        ? userActiveTournaments.filter(t => t.ID_CumSan == activeClusterId || t.id_cum_san == activeClusterId || t.MaCumSan == activeClusterId) 
+    const validTournaments = activeClusterId
+        ? userActiveTournaments.filter(t => t.ID_CumSan == activeClusterId || t.id_cum_san == activeClusterId || t.MaCumSan == activeClusterId)
         : [];
-    
+
     if (currentBookingPurpose !== 'normal') {
         const isPurposeValid = validTournaments.some(t => (t.MaGiaiDau || t.ID) == currentBookingPurpose);
         if (!isPurposeValid) {
@@ -1100,7 +1090,7 @@ async function openCartModal() {
             </div>
         `;
     }
-    
+
     if (selectedSlots.length === 0) {
         selectedPromotion = null;
         selectedPromotionsByCluster = {};
@@ -1117,12 +1107,10 @@ async function openCartModal() {
             </div>
         ` : '';
 
-        // Vẽ từng khối Cụm sân
         const clusterSectionsHtml = clusterGroups.map((grp, grpIdx) => {
             const cId = grp.clusterId;
             const cCalc = breakdown.perCluster[cId] || { rawTotal: grp.rawTotal, discount: 0, vat: 0, invoiceTotal: grp.rawTotal };
             const chosenPromo = cCalc.promo;
-
             const eligibleCountForCluster = availablePromotions.filter(p => evaluatePromotionForCluster(p, cId).isEligible).length;
 
             const slotsHtml = grp.slots.map(s => `
@@ -1139,6 +1127,12 @@ async function openCartModal() {
             const discountNote = cCalc.isGlobalAllocated && isMultiCluster
                 ? `Đã phân bổ từ mã chung (Tổng giảm ${breakdown.totalDiscount.toLocaleString('vi-VN')}đ) • Giảm tại cơ sở này: -${cCalc.discount.toLocaleString('vi-VN')}đ`
                 : `Đã áp dụng • Giảm ${cCalc.discount.toLocaleString('vi-VN')}đ`;
+
+            const promoSubText = isLoadingCartExtras && availablePromotions.length === 0
+                ? `<i class="fa-solid fa-spinner fa-spin"></i> Đang kiểm tra mã ưu đãi...`
+                : (eligibleCountForCluster > 0
+                    ? `<span style="color: #16a34a; font-weight: 700;">Có ${eligibleCountForCluster} mã đủ điều kiện áp dụng ngay!</span>`
+                    : (availablePromotions.length > 0 ? `Bấm để xem mã giảm giá` : 'Hiện chưa có mã khuyến mãi'));
 
             const clusterPromoBarHtml = chosenPromo ? `
                 <div onclick="openGrabPromoModal('${cId}')" style="margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%); border: 1.5px solid #22c55e; display: flex; justify-content: space-between; align-items: center; cursor: pointer;">
@@ -1164,11 +1158,7 @@ async function openCartModal() {
                         </div>
                         <div style="text-align: left;">
                             <div style="font-size: 0.84rem; font-weight: 700; color: #0f172a;">Chọn mã ưu đãi cho ${grp.clusterName}</div>
-                            <div style="font-size: 0.75rem; color: #64748b;">
-                                ${eligibleCountForCluster > 0 
-                                    ? `<span style="color: #16a34a; font-weight: 700;">Có ${eligibleCountForCluster} mã đủ điều kiện áp dụng ngay!</span>` 
-                                    : (availablePromotions.length > 0 ? `Bấm để xem mã giảm giá` : 'Hiện chưa có mã khuyến mãi')}
-                            </div>
+                            <div style="font-size: 0.75rem; color: #64748b;">${promoSubText}</div>
                         </div>
                     </div>
                     <span style="font-size: 0.8rem; font-weight: 700; color: var(--primary); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
@@ -1229,11 +1219,12 @@ async function openCartModal() {
                 </div>
             </div>
         `;
-        setTimeout(updateCartTotal, 20);
+        // Gọi trực tiếp không cần setTimeout để tránh chớp số 0đ
+        updateCartTotal();
     }
 
-    const btnModalCheckout = document.querySelector('#cart-modal .btn-primary'); 
-    const btnModalClear = document.querySelector('#cart-modal button[onclick="clearAllSlots()"]'); 
+    const btnModalCheckout = document.querySelector('#cart-modal .btn-primary');
+    const btnModalClear = document.querySelector('#cart-modal button[onclick="clearAllSlots()"]');
     const isEmpty = selectedSlots.length === 0;
 
     if (btnModalCheckout) {
@@ -1244,8 +1235,38 @@ async function openCartModal() {
         btnModalClear.disabled = isEmpty;
         isEmpty ? btnModalClear.classList.add('btn-disabled') : btnModalClear.classList.remove('btn-disabled');
     }
+}
 
+async function openCartModal() {
+    const modal = document.getElementById('cart-modal');
+    const modalContent = modal ? modal.querySelector('.modal-content') : null;
+    if (modalContent) {
+        modalContent.style.maxWidth = '740px';
+        modalContent.style.width = '95%';
+    }
+    const alertBox = document.getElementById('cart-alert');
+    if (alertBox) alertBox.style.display = 'none';
+
+    initialBookingPurpose = currentBookingPurpose;
+
+    // 1. MỞ MODAL & HIỂN THỊ NỘI DUNG NGAY LẬP TỨC (0ms)
+    isLoadingCartExtras = true;
+    renderCartModalContent();
     modal.style.display = 'flex';
+
+    // 2. TẢI NGẦM GIẢI ĐẤU & MÃ KHUYẾN MÃI, XONG THÌ CẬP NHẬT LẠI NẾU MODAL VẪN ĐANG MỞ
+    const totalAmount = selectedSlots.reduce((sum, s) => sum + Number(s.price), 0);
+    try {
+        await Promise.all([
+            loadUserTournaments(),
+            fetchAvailablePromotions(totalAmount)
+        ]);
+    } finally {
+        isLoadingCartExtras = false;
+        if (modal.style.display === 'flex') {
+            renderCartModalContent();
+        }
+    }
 }
 
 // ======================================================
@@ -1425,7 +1446,8 @@ window.applyGrabPromotion = function(maKhuyenMai, clusterId = null) {
     if (!ev.isEligible) return;
 
     const phamVi = getPromoScopeType(found);
-    if (phamVi === 'HE_THONG' || phamVi === 'KHACH_HANG') {
+    const hasClusterLimit = Boolean(found.ma_cum_san_ap_dung);
+    if (phamVi === 'HE_THONG' || (phamVi === 'KHACH_HANG' && !hasClusterLimit)) {
         // Nếu chọn Mã Toàn hệ thống hoặc Cá nhân -> Áp cho toàn bộ giỏ hàng và xóa các mã lẻ cụm sân
         selectedPromotion = found;
         selectedPromotionsByCluster = {};
@@ -1438,7 +1460,7 @@ window.applyGrabPromotion = function(maKhuyenMai, clusterId = null) {
     const promoModal = document.getElementById('grab-promo-modal');
     if (promoModal) promoModal.style.display = 'none';
 
-    openCartModal();
+    renderCartModalContent();
 };
 
 window.removeSelectedPromo = function(clusterId = null) {
@@ -1449,7 +1471,7 @@ window.removeSelectedPromo = function(clusterId = null) {
     } else {
         selectedPromotionsByCluster = {};
     }
-    openCartModal();
+    renderCartModalContent();
 };
 
 let pendingBookingPurpose = null;
@@ -1567,7 +1589,7 @@ function removeSlotByIndex(index) {
     selectedSlots.splice(index, 1);
     updateSlotUI(removedSlot, false);
     saveToSession();
-    openCartModal();
+    renderCartModalContent();
 }
 
 function clearAllSlots() {
@@ -7628,9 +7650,9 @@ function renderCustomerRescheduleSlotsGrid() {
         const end = kg.GioKetThuc.substring(0, 5);
         const priceObj = validPrices.find(p => String(p.MaKhungGio || p.ID_KhungGio) === maKG);
 
-        if (!priceObj || Number(priceObj.SoTien) <= 0 || start < moCua || end > dongCua) {
-            return;
-        }
+        if (!priceObj || Number(priceObj.SoTien) <= 0 || !isTimeSlotWithinOperatingHours(start, end, moCua, dongCua)) {
+    return;
+}
 
         const priceVal = Number(priceObj.SoTien);
         const timeStr = `${start} - ${end}`;

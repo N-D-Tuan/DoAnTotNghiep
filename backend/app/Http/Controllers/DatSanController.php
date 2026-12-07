@@ -107,6 +107,13 @@ class DatSanController extends Controller
                     if ((string) $km->MaNguoiDung !== (string) $maNguoiDung) {
                         throw new \Exception("Mã khuyến mãi [{$km->TenKhuyenMai}] dành riêng cho khách hàng khác, bạn không có quyền sử dụng!");
                     }
+                    // Kiểm tra nếu là Voucher đền bù có gắn thẻ ràng buộc Cụm sân [CUM:...]
+                    if (preg_match('/\[CUM:([^\]]+)\]/', (string) $km->MoTa, $m)) {
+                        $maCumSanDenBu = trim($m[1]);
+                        if ($maCumSanHoaDon && (string) $maCumSanHoaDon !== $maCumSanDenBu) {
+                            throw new \Exception("Voucher đền bù [{$km->TenKhuyenMai}] chỉ áp dụng riêng tại cụm sân đã cấp!");
+                        }
+                    }
                 }
             }
 
@@ -339,9 +346,17 @@ class DatSanController extends Controller
 
             if ($maKhuyenMaiToanGio) {
                 $checkKM = KhuyenMai::with('nguoiDung')->where('MaKhuyenMai', $maKhuyenMaiToanGio)->lockForUpdate()->first();
+                $maCumSanTuMoTa = null;
+                if ($checkKM && preg_match('/\[CUM:([^\]]+)\]/', (string) $checkKM->MoTa, $m)) {
+                    $maCumSanTuMoTa = trim($m[1]);
+                }
+
                 if ($checkKM && $checkKM->MaNguoiDung && $checkKM->nguoiDung && $checkKM->nguoiDung->VaiTro === 'QuanLySan') {
-                    // Nếu mã gửi lên ở biến chung thực chất là mã của 1 Cụm sân -> Chuyển nó vào khuyen_mai_theo_cum của đúng Cụm đó
                     $khuyenMaiTheoCum[$checkKM->nguoiDung->MaCumSan] = $maKhuyenMaiToanGio;
+                    $maKhuyenMaiToanGio = null;
+                } elseif ($maCumSanTuMoTa) {
+                    // Voucher đền bù cá nhân nhưng chỉ áp dụng riêng cho 1 Cụm sân
+                    $khuyenMaiTheoCum[$maCumSanTuMoTa] = $maKhuyenMaiToanGio;
                     $maKhuyenMaiToanGio = null;
                 } else {
                     // Đây là Mã Toàn hệ thống hoặc Mã Cá nhân -> Xét điều kiện dựa trên TỔNG TIỀN TOÀN GIỎ HÀNG ($tongTienGocToanGio)
@@ -968,7 +983,7 @@ class DatSanController extends Controller
             if ($request->trang_thai === 'HoanThanh' && $userDangNhap->VaiTro === 'QuanLySan') {
                 $giamGiaInput = (float) $request->input('giam_gia_su_co', 0);
                 if ($giamGiaInput > 0) {
-                    $giamToiDa = max(0, (float) $datSan->TongTien - (float) $datSan->TienCoc);
+                    $giamToiDa = (float) $datSan->TongTien;
                     if ($giamGiaInput > $giamToiDa) {
                         DB::rollBack();
                         return response()->json([
@@ -993,7 +1008,7 @@ class DatSanController extends Controller
             ];
 
             if ($giamGiaSuCo > 0) {
-                $giaMoi = max((float) $datSan->TienCoc, (float) $datSan->TongTien - $giamGiaSuCo);
+                $giaMoi = max(0, (float) $datSan->TongTien - $giamGiaSuCo);
                 $updateData['TongTien'] = $giaMoi;
             }
 
@@ -1816,7 +1831,9 @@ class DatSanController extends Controller
         if (!$hoaDon || $hoaDon->datSans->isEmpty()) return;
 
         $km = $hoaDon->khuyenMai;
-        $laMaToanSanHoacCaNhan = ($km && (!$km->MaNguoiDung || ($km->nguoiDung && $km->nguoiDung->VaiTro !== 'QuanLySan')));
+        
+        $coRangBuocCumTrongMoTa = $km && preg_match('/\[CUM:([^\]]+)\]/', (string) $km->MoTa);
+        $laMaToanSanHoacCaNhan = ($km && !$coRangBuocCumTrongMoTa && (!$km->MaNguoiDung || ($km->nguoiDung && $km->nguoiDung->VaiTro !== 'QuanLySan')));
 
         // TRƯỜNG HỢP A: Nhiều Hóa đơn tách theo Cụm sân dùng chung 1 Mã Toàn hệ thống / Cá nhân (cùng MaGiaoDich)
         if ($laMaToanSanHoacCaNhan && $hoaDon->MaGiaoDich) {
@@ -3024,12 +3041,23 @@ class DatSanController extends Controller
             return response()->json(['success' => false, 'message' => 'Khung giờ mới không hợp lệ!']);
         }
 
+        $toMins = function (string $t, bool $isEnd = false): int {
+            [$h, $m] = array_map('intval', explode(':', substr($t, 0, 5)));
+            $mins = $h * 60 + $m;
+            return ($isEnd && $mins === 0) ? 1440 : $mins;
+        };
+
         $moCua = substr($sanMoi->cumSan->GioMoCua, 0, 5);
         $dongCua = substr($sanMoi->cumSan->GioDongCua, 0, 5);
         $gioBD = substr($khungGioMoi->GioBatDau, 0, 5);
         $gioKT = substr($khungGioMoi->GioKetThuc, 0, 5);
 
-        if ($gioBD < $moCua || $gioKT > $dongCua) {
+        $s = $toMins($gioBD, false);
+        $e = $toMins($gioKT, true);
+        $open = $toMins($moCua, false);
+        $close = $toMins($dongCua, true);
+
+        if ($s < $open || $e > $close || $s >= $e) {
             return response()->json(['success' => false, 'message' => 'Khung giờ mới nằm ngoài giờ hoạt động của cụm sân!']);
         }
 
@@ -3249,12 +3277,23 @@ class DatSanController extends Controller
             return response()->json(['success' => false, 'message' => 'Khung giờ mới không hợp lệ!']);
         }
 
+        $toMins = function (string $t, bool $isEnd = false): int {
+            [$h, $m] = array_map('intval', explode(':', substr($t, 0, 5)));
+            $mins = $h * 60 + $m;
+            return ($isEnd && $mins === 0) ? 1440 : $mins;
+        };
+
         $moCua = substr($sanMoi->cumSan->GioMoCua, 0, 5);
         $dongCua = substr($sanMoi->cumSan->GioDongCua, 0, 5);
         $gioBD = substr($khungGioMoi->GioBatDau, 0, 5);
         $gioKT = substr($khungGioMoi->GioKetThuc, 0, 5);
 
-        if ($gioBD < $moCua || $gioKT > $dongCua) {
+        $s = $toMins($gioBD, false);
+        $e = $toMins($gioKT, true);
+        $open = $toMins($moCua, false);
+        $close = $toMins($dongCua, true);
+
+        if ($s < $open || $e > $close || $s >= $e) {
             return response()->json(['success' => false, 'message' => 'Khung giờ mới nằm ngoài giờ hoạt động của cụm sân!']);
         }
 
@@ -4037,7 +4076,11 @@ class DatSanController extends Controller
 
         $giaTriToiDa = ($loai === 'CoDinh') ? $giaTri : (float) ($request->input('gia_tri_toi_da') ?: 200000);
         $lyDo = trim((string) $request->input('ly_do', 'Đền bù sự cố tại sân'));
+        $maCumSanDenBu = $userDangNhap->MaCumSan;
         $tenCumSan = $userDangNhap->cumSan ? $userDangNhap->cumSan->TenCumSan : 'DN Football';
+
+        // Gắn thẻ ẩn [CUM:...] vào cuối MoTa để ràng buộc cụm sân
+        $moTaLuu = $maCumSanDenBu ? "{$lyDo} [CUM:{$maCumSanDenBu}]" : $lyDo;
 
         // Sinh mã Voucher duy nhất
         // Sinh mã Voucher theo cấu trúc DENBU + Mã đặt sân (VD: DENBUDS015)
@@ -4071,7 +4114,7 @@ class DatSanController extends Controller
             'NgayBatDau'           => now(),
             'NgayKetThuc'          => $ngayKetThuc,
             'TrangThai'            => 'DangApDung',
-            'MoTa'                 => $lyDo
+            'MoTa'                 => $moTaLuu
         ]);
 
         $mucGiamText = ($loai === 'PhanTram')
