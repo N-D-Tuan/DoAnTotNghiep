@@ -228,6 +228,78 @@ class DashboardController extends Controller
                     'doanh_thu' => $dt
                 ];
             }
+        } elseif ($timeFilter === 'tuy_chon') {
+            $tuNgayInput  = $request->input('tu_ngay');
+            $denNgayInput = $request->input('den_ngay');
+
+            try {
+                $startDate = $tuNgayInput ? Carbon::parse($tuNgayInput)->startOfDay() : $today->copy();
+                $endDate   = $denNgayInput ? Carbon::parse($denNgayInput)->startOfDay() : $today->copy();
+            } catch (\Exception $e) {
+                return response()->json(['success' => false, 'message' => 'Định dạng ngày lọc không hợp lệ!']);
+            }
+
+            if ($startDate->gt($endDate)) {
+                return response()->json(['success' => false, 'message' => 'Ngày bắt đầu không được lớn hơn ngày kết thúc!']);
+            }
+
+            if ($startDate->diffInDays($endDate) > 366) {
+                return response()->json(['success' => false, 'message' => 'Khoảng thời gian tùy chọn tối đa là 366 ngày!']);
+            }
+
+            $queryDS = DatSan::with(['khungGio', 'hoaDonDatSan.datSans'])
+                ->whereBetween('NgayDa', [$startDate->toDateString(), $endDate->toDateString()])
+                ->whereIn('TrangThai', ['HoanThanh', 'KhongDen']);
+
+            if ($idCumSan !== 'all') {
+                $queryDS->whereHas('sanBong', function ($q) use ($idCumSan) {
+                    $q->where('MaCumSan', $idCumSan);
+                });
+            }
+
+            $recordsCustom = $queryDS->get();
+
+            // Nếu chỉ chọn 1 ngày duy nhất (Từ ngày == Đến ngày) -> Hiển thị chi tiết 24 khung giờ
+            if ($startDate->isSameDay($endDate)) {
+                $hourlyMap = [];
+                for ($i = 0; $i < 24; $i++) {
+                    $hourlyMap[sprintf("%02d:00", $i)] = 0;
+                }
+                foreach ($recordsCustom as $ds) {
+                    if ($ds->khungGio) {
+                        $hour = substr($ds->khungGio->GioBatDau, 0, 2) . ':00';
+                        if (isset($hourlyMap[$hour])) {
+                            $hourlyMap[$hour] += self::tinhDoanhThuThucTeDatSan($ds);
+                        }
+                    }
+                }
+                foreach ($hourlyMap as $hour => $amount) {
+                    $doanhThuChart[] = [
+                        'ngay'      => $hour,
+                        'doanh_thu' => $amount
+                    ];
+                }
+            } else {
+                // Nhiều ngày -> Gom doanh thu theo từng ngày (1 câu query duy nhất)
+                $dailyMap = [];
+                $cursor = $startDate->copy();
+                $isCrossYear = $startDate->year !== $endDate->year;
+                while ($cursor->lte($endDate)) {
+                    $dailyMap[$cursor->toDateString()] = [
+                        'ngay'      => $cursor->format($isCrossYear ? 'd/m/y' : 'd/m'),
+                        'doanh_thu' => 0
+                    ];
+                    $cursor->addDay();
+                }
+
+                foreach ($recordsCustom as $ds) {
+                    $dKey = substr((string) $ds->NgayDa, 0, 10);
+                    if (isset($dailyMap[$dKey])) {
+                        $dailyMap[$dKey]['doanh_thu'] += self::tinhDoanhThuThucTeDatSan($ds);
+                    }
+                }
+                $doanhThuChart = array_values($dailyMap);
+            }
         } else {
             $days = $timeFilter === '30_ngay' ? 30 : 7;
             for ($i = $days - 1; $i >= 0; $i--) {
@@ -517,6 +589,7 @@ class DashboardController extends Controller
         $timeFilter = $request->input('time_filter', 'hom_nay');
 
         // 1. Xác định khoảng thời gian lọc
+        $isSingleCustomDay = false;
         if ($timeFilter === 'hom_nay') {
             $startDate = $today->copy();
             $endDate   = $today->copy();
@@ -529,6 +602,28 @@ class DashboardController extends Controller
             $startDate = Carbon::createFromDate($today->year, 1, 1);
             $endDate   = Carbon::createFromDate($today->year, 12, 31);
             $kyLabel   = 'Năm ' . $today->year;
+        } elseif ($timeFilter === 'tuy_chon') {
+            $tuNgayInput  = $request->input('tu_ngay');
+            $denNgayInput = $request->input('den_ngay');
+
+            try {
+                $startDate = $tuNgayInput ? Carbon::parse($tuNgayInput)->startOfDay() : $today->copy();
+                $endDate   = $denNgayInput ? Carbon::parse($denNgayInput)->startOfDay() : $today->copy();
+            } catch (\Exception $e) {
+                return response()->json(['success' => false, 'message' => 'Định dạng ngày xuất báo cáo không hợp lệ!']);
+            }
+
+            if ($startDate->gt($endDate)) {
+                return response()->json(['success' => false, 'message' => 'Ngày bắt đầu không được lớn hơn ngày kết thúc!']);
+            }
+            if ($startDate->diffInDays($endDate) > 366) {
+                return response()->json(['success' => false, 'message' => 'Khoảng thời gian xuất báo cáo tối đa là 366 ngày!']);
+            }
+
+            $isSingleCustomDay = $startDate->isSameDay($endDate);
+            $kyLabel = $isSingleCustomDay
+                ? 'Ngày ' . $startDate->format('d/m/Y')
+                : 'Từ ' . $startDate->format('d/m/Y') . ' đến ' . $endDate->format('d/m/Y');
         } else {
             $days      = ($timeFilter === '30_ngay') ? 30 : 7;
             $startDate = $today->copy()->subDays($days - 1);
@@ -588,7 +683,7 @@ class DashboardController extends Controller
             else $soPhongTrao++;
 
             // Gom theo mốc thời gian
-            if ($timeFilter === 'hom_nay' || $timeFilter === 'hom_truoc') {
+            if ($timeFilter === 'hom_nay' || $timeFilter === 'hom_truoc' || ($timeFilter === 'tuy_chon' && $isSingleCustomDay)) {
                 $bucketKey = $ds->khungGio ? (substr($ds->khungGio->GioBatDau, 0, 2) . ':00') : 'Khác';
             } elseif ($timeFilter === 'nam') {
                 $bucketKey = 'Tháng ' . (int) Carbon::parse($ds->NgayDa)->format('m');
