@@ -7192,7 +7192,7 @@ async function sendChatMessage() {
             // XỬ LÝ LỆNH TỪ BACKEND ĐẨY VỀ
             if (data.client_action) {
                 const actionType = data.client_action.type;
-                const slotsData = data.client_action.payload; // Lúc này là mảng Array
+                const slotsData = data.client_action.payload; // Mảng slot (khi thêm) hoặc mảng slot.id (khi xóa)
 
                 if (actionType === 'ADD_TO_CART') {
                     // Xử lý thêm thẳng vào giỏ
@@ -7200,10 +7200,16 @@ async function sendChatMessage() {
                         const existingIndex = selectedSlots.findIndex(s => s.id === slotData.id);
                         if (existingIndex === -1) {
                             selectedSlots.push(slotData);
-                            updateSlotUI(slotData, true); // Tô màu xanh nếu đang ở màn hình lịch
+                            updateSlotUI(slotData, true); // Tô màu cam nếu đang ở màn hình lịch
                         }
                     });
                     saveToSession();
+
+                    const cartModal = document.getElementById('cart-modal');
+                    if (cartModal && cartModal.style.display === 'flex') {
+                        renderCartModalContent();
+                    }
+
                     showToast(`Bot đã thêm ${slotsData.length} khung giờ vào Giỏ hàng giúp bạn!`);
                 } 
                 else if (actionType === 'PROMPT_CART_CHOICE') {
@@ -7222,6 +7228,39 @@ async function sendChatMessage() {
                         </div>
                     `;
                     scrollToBottomChat();
+                }
+                else if (actionType === 'REMOVE_FROM_CART') {
+                    if (data.client_action.clear_all) {
+                        // Xóa sạch giỏ, nhả toàn bộ ô trên lưới lịch, gỡ mã khuyến mãi & cập nhật thanh nổi
+                        clearAllSlots();
+                        showToast('Bot đã xóa toàn bộ lịch đặt sân khỏi Giỏ hàng!');
+                    } else if (Array.isArray(slotsData) && slotsData.length > 0) {
+                        const removedSlots = selectedSlots.filter(s => slotsData.includes(s.id));
+                        selectedSlots = selectedSlots.filter(s => !slotsData.includes(s.id));
+
+                        // Nhả màu cam về "Còn trống" nếu khách đang đứng ở màn hình lịch sân
+                        removedSlots.forEach(slot => {
+                            updateSlotUI(slot, false);
+                        });
+
+                        // Kiểm tra lại mã khuyến mãi đang áp (tránh giữ mã không còn đủ đơn tối thiểu)
+                        if (typeof revalidateSelectedPromotionsByCluster === 'function') {
+                            revalidateSelectedPromotionsByCluster();
+                        }
+
+                        // Lưu sessionStorage & cập nhật thanh giỏ hàng nổi
+                        saveToSession();
+
+                        // Nếu Modal giỏ hàng đang mở thì vẽ lại ngay
+                        const cartModal = document.getElementById('cart-modal');
+                        if (cartModal && cartModal.style.display === 'flex') {
+                            renderCartModalContent();
+                        }
+
+                        if (removedSlots.length > 0) {
+                            showToast(`Bot đã xóa ${removedSlots.length} khung giờ khỏi Giỏ hàng!`);
+                        }
+                    }
                 }
             }
             
