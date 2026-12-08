@@ -3611,8 +3611,8 @@ function applyBookingFiltersAndRender() {
             }
             if (group.maHoaDon && soTranDaCoc > 0) {
                 invoiceActionsHtml += `
-                    <button type="button" class="btn-outline-sm" style="background:#fef2f2; color:#dc2626; border-color:#fecaca; padding:7px 13px; border-radius:8px; font-weight:700; display:inline-flex; align-items:center; gap:6px;" onclick="openCancelInvoiceModal('${group.maHoaDon}', ${soTranDaCoc})">
-                        <i class="fa-solid fa-ban"></i> Hủy cả hóa đơn (${soTranDaCoc} trận)
+                    <button type="button" class="btn-outline-sm" style="background:#fef2f2; color:#dc2626; border-color:#fecaca; padding:7px 13px; border-radius:8px; font-weight:700; display:inline-flex; align-items:center; gap:6px;" onclick="openCancelInvoiceModal('${group.maHoaDon}')">
+                        <i class="fa-solid fa-ban"></i> Hủy lịch hóa đơn (${soTranDaCoc} trận)
                     </button>
                 `;
             }
@@ -3967,80 +3967,289 @@ function applyBookingFiltersAndRender() {
 }
 
 // ======================================================
-// HỦY TOÀN BỘ HÓA ĐƠN ĐẶT SÂN PHONG TRÀO & XUẤT HÓA ĐƠN (KHÁCH HÀNG)
+// HỦY HÓA ĐƠN ĐẶT SÂN PHONG TRÀO (CHỌN 1, NHIỀU HOẶC TOÀN BỘ TRẬN)
 // ======================================================
-let pendingCancelInvoiceId = null;
+let customerCancelInvoiceContext = {
+    maHoaDon: null,
+    daCocMatches: []
+};
 
-window.openCancelInvoiceModal = function(maHoaDon, soTran) {
-    pendingCancelInvoiceId = maHoaDon;
-    let modal = document.getElementById('cancel-invoice-modal');
+window.openCancelInvoiceModal = function(maHoaDon) {
+    const daCocMatches = allMyBookingsData
+        .filter(b => String(b.MaHoaDonDatSan) === String(maHoaDon) && b.TrangThai === 'DaCoc')
+        .sort((a, b) => {
+            const dCmp = String(a.NgayDa || '').localeCompare(String(b.NgayDa || ''));
+            if (dCmp !== 0) return dCmp;
+            return (a.khung_gio?.GioBatDau || '').localeCompare(b.khung_gio?.GioBatDau || '');
+        });
+
+    if (daCocMatches.length === 0) {
+        return showToast('Hóa đơn này không còn trận nào ở trạng thái Đã cọc để hủy!');
+    }
+
+    customerCancelInvoiceContext = {
+        maHoaDon,
+        daCocMatches
+    };
+
+    let modal = document.getElementById('cust-cancel-invoice-multi-modal');
     if (!modal) {
         modal = document.createElement('div');
-        modal.id = 'cancel-invoice-modal';
+        modal.id = 'cust-cancel-invoice-multi-modal';
         modal.className = 'modal-overlay';
-        modal.style.cssText = 'display: none; z-index: 10000; align-items: center; justify-content: center;';
+        modal.style.cssText = 'display: none; z-index: 10020; align-items: center; justify-content: center;';
+        modal.onclick = function(e) {
+            if (e.target === modal) closeCancelInvoiceModal();
+        };
         document.body.appendChild(modal);
     }
 
+    const matchListHtml = daCocMatches.map(m => {
+        const maDS = m.MaDatSan || m.ID;
+        const tenSan = m.san_bong ? m.san_bong.TenSan : 'Sân bóng';
+        const cumSan = (m.san_bong && m.san_bong.cum_san) ? m.san_bong.cum_san.TenCumSan : '';
+        const ngayStr = m.NgayDa ? m.NgayDa.split('-').reverse().join('/') : '';
+        const gioStr = m.khung_gio ? `${m.khung_gio.GioBatDau.substring(0, 5)} - ${m.khung_gio.GioKetThuc.substring(0, 5)}` : '';
+        const cocVal = Number(m.TienCoc || 0);
+
+        return `
+            <label style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px; background: #ffffff; cursor: pointer; margin-bottom: 8px; transition: 0.15s;" onmouseover="this.style.borderColor='#ef4444'" onmouseout="this.style.borderColor='#cbd5e1'">
+                <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                    <input type="checkbox" class="cust-inv-cancel-cb" value="${maDS}" data-coc="${cocVal}" data-label="#PT-${maDS} • ${tenSan} (${gioStr} ngày ${ngayStr})" checked onchange="handleCustomerInvoiceCancelSelectionChange()" style="width: 17px; height: 17px; accent-color: #ef4444; cursor: pointer; flex-shrink: 0;">
+                    <div style="min-width: 0;">
+                        <div style="font-size: 0.88rem; font-weight: 700; color: #0f172a;">
+                            <span style="font-family: monospace; color: #dc2626;">#PT-${maDS}</span> &bull; ${tenSan}
+                            ${cumSan ? `<span style="font-weight: 500; color: #64748b; font-size: 0.78rem;">(${cumSan})</span>` : ''}
+                        </div>
+                        <div style="font-size: 0.8rem; color: #64748b;">
+                            <i class="fa-regular fa-clock"></i> ${gioStr} | Ngày: <strong>${ngayStr}</strong>
+                        </div>
+                    </div>
+                </div>
+                <div style="text-align: right; flex-shrink: 0;">
+                    <div style="font-size: 0.74rem; color: #64748b;">Tiền cọc</div>
+                    <div style="font-size: 0.9rem; font-weight: 800; color: #047857;">${cocVal.toLocaleString('vi-VN')}đ</div>
+                </div>
+            </label>
+        `;
+    }).join('');
+
     modal.innerHTML = `
-        <div class="modal-content" style="max-width: 430px; width: 92%; text-align: center; padding: 28px 24px; border-radius: 16px;">
-            <div style="font-size: 3.2rem; color: #ef4444; margin-bottom: 12px;"><i class="fa-solid fa-file-circle-xmark"></i></div>
-            <h3 style="margin-bottom: 8px; font-size: 1.3rem;">Hủy toàn bộ hóa đơn #${maHoaDon}?</h3>
-            <p style="color: var(--text-muted); font-size: 0.92rem; line-height: 1.5; margin-bottom: 18px;">
-                Hệ thống sẽ hủy toàn bộ <strong>${soTran} trận đang đặt cọc</strong> trong hóa đơn này và hoàn trả 100% tiền cọc vào ví của bạn (áp dụng khi tất cả các trận đều còn trước giờ bóng lăn tối thiểu 10 tiếng).
-            </p>
-            <div id="cancel-invoice-alert" class="modal-alert" style="display: none; margin-bottom: 14px;"></div>
-            <div style="display: flex; gap: 12px; justify-content: center;">
-                <button type="button" class="btn-outline" style="flex: 1; padding: 10px;" onclick="document.getElementById('cancel-invoice-modal').style.display='none'">Đóng</button>
-                <button type="button" id="btn-confirm-cancel-invoice" class="btn-primary" style="flex: 1.2; padding: 10px; background: #ef4444; border-color: #ef4444;" onclick="executeCancelInvoiceCustomer()">Đồng ý hủy hóa đơn</button>
+        <div class="modal-content" style="max-width: 540px; width: 94%; padding: 22px 24px; text-align: left; border-radius: 16px; max-height: 90vh; display: flex; flex-direction: column;">
+            <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid #e2e8f0;">
+                <div>
+                    <h3 style="margin: 0; font-size: 1.16rem; color: #0f172a; font-weight: 800;">
+                        <i class="fa-solid fa-file-circle-xmark" style="color: #ef4444; margin-right: 6px;"></i>Hủy lịch đặt sân — HĐ #${maHoaDon}
+                    </h3>
+                    <div style="font-size: 0.82rem; color: #64748b; margin-top: 2px;">
+                        Đá phong trào &bull; <span style="color:#16a34a; font-weight:700;">Hoàn 100% cọc về Ví (trước 10 tiếng)</span>
+                    </div>
+                </div>
+                <i class="fa-solid fa-xmark" style="cursor: pointer; color: #64748b; font-size: 1.2rem;" onclick="closeCancelInvoiceModal()"></i>
+            </div>
+
+            <div id="cust-inv-cancel-alert" class="modal-alert" style="display: none; margin-bottom: 10px;"></div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <span style="font-size: 0.85rem; font-weight: 700; color: #334155;">
+                    Chọn các trận muốn hủy (<span id="cust-inv-selected-count">${daCocMatches.length}</span>/${daCocMatches.length} trận):
+                </span>
+                <div style="display: flex; gap: 6px;">
+                    <button type="button" onclick="toggleAllCustomerInvoiceCancel(true)" style="font-size: 0.76rem; padding: 3px 9px; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #0f172a; font-weight: 600; cursor: pointer;">Chọn tất cả</button>
+                    <button type="button" onclick="toggleAllCustomerInvoiceCancel(false)" style="font-size: 0.76rem; padding: 3px 9px; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #64748b; font-weight: 600; cursor: pointer;">Bỏ chọn hết</button>
+                </div>
+            </div>
+
+            <div style="max-height: 240px; overflow-y: auto; padding-right: 4px; margin-bottom: 12px;">
+                ${matchListHtml}
+            </div>
+
+            <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <div id="cust-inv-mode-badge" style="font-size: 0.78rem; font-weight: 700; color: #dc2626; text-transform: uppercase;">Hủy toàn bộ hóa đơn</div>
+                    <div style="font-size: 0.82rem; color: #64748b;">Tổng tiền cọc hoàn về ví:</div>
+                </div>
+                <strong id="cust-inv-total-refund" style="font-size: 1.2rem; font-weight: 800; color: #dc2626;">0đ</strong>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid #e2e8f0;">
+                <button type="button" class="btn-outline" style="width: auto; padding: 10px 20px; border-radius: 10px;" onclick="closeCancelInvoiceModal()">Đóng</button>
+                <button type="button" id="btn-cust-continue-inv-cancel" class="btn-primary" style="width: auto; padding: 10px 22px; border-radius: 10px; background: #ef4444; border-color: #ef4444; font-weight: 700;" onclick="openCustomerInvoiceFinalConfirmModal()">
+                    <i class="fa-solid fa-check"></i> Tiếp tục Hủy & Hoàn cọc
+                </button>
             </div>
         </div>
     `;
+
     modal.style.display = 'flex';
+    handleCustomerInvoiceCancelSelectionChange();
+};
+
+window.closeCancelInvoiceModal = function() {
+    const modal = document.getElementById('cust-cancel-invoice-multi-modal');
+    if (modal) modal.style.display = 'none';
+};
+
+window.toggleAllCustomerInvoiceCancel = function(checked) {
+    document.querySelectorAll('.cust-inv-cancel-cb').forEach(cb => { cb.checked = checked; });
+    handleCustomerInvoiceCancelSelectionChange();
+};
+
+window.handleCustomerInvoiceCancelSelectionChange = function() {
+    const checkboxes = Array.from(document.querySelectorAll('.cust-inv-cancel-cb'));
+    const checkedBoxes = checkboxes.filter(cb => cb.checked);
+    const selectedCount = checkedBoxes.length;
+    const totalCount = customerCancelInvoiceContext.daCocMatches.length;
+    const totalRefund = checkedBoxes.reduce((sum, cb) => sum + Number(cb.getAttribute('data-coc') || 0), 0);
+
+    const countEl = document.getElementById('cust-inv-selected-count');
+    const refundEl = document.getElementById('cust-inv-total-refund');
+    const modeEl = document.getElementById('cust-inv-mode-badge');
+    const btnContinue = document.getElementById('btn-cust-continue-inv-cancel');
+
+    if (countEl) countEl.textContent = selectedCount;
+    if (refundEl) refundEl.textContent = totalRefund.toLocaleString('vi-VN') + 'đ';
+
+    if (modeEl) {
+        if (selectedCount === 0) {
+            modeEl.textContent = 'Chưa chọn trận nào';
+        } else if (selectedCount === totalCount) {
+            modeEl.textContent = `Hủy toàn bộ hóa đơn (${selectedCount} trận)`;
+        } else {
+            modeEl.textContent = `Hủy ${selectedCount}/${totalCount} trận (Giữ lại ${totalCount - selectedCount} trận)`;
+        }
+    }
+
+    const isDisabled = (selectedCount === 0);
+    if (btnContinue) {
+        btnContinue.disabled = isDisabled;
+        btnContinue.style.opacity = isDisabled ? '0.5' : '1';
+        btnContinue.style.cursor = isDisabled ? 'not-allowed' : 'pointer';
+    }
+};
+
+window.openCustomerInvoiceFinalConfirmModal = function() {
+    const checkedBoxes = Array.from(document.querySelectorAll('.cust-inv-cancel-cb:checked'));
+    if (checkedBoxes.length === 0) return;
+
+    const selectedCount = checkedBoxes.length;
+    const totalCount = customerCancelInvoiceContext.daCocMatches.length;
+    const remainingCount = totalCount - selectedCount;
+    const totalRefund = checkedBoxes.reduce((sum, cb) => sum + Number(cb.getAttribute('data-coc') || 0), 0);
+    const labelsHtml = checkedBoxes.map(cb => `<li style="margin-bottom: 4px;">${cb.getAttribute('data-label')}</li>`).join('');
+
+    let confirmModal = document.getElementById('cust-inv-final-confirm-modal');
+    if (!confirmModal) {
+        confirmModal = document.createElement('div');
+        confirmModal.id = 'cust-inv-final-confirm-modal';
+        confirmModal.className = 'modal-overlay';
+        confirmModal.style.cssText = 'display: none; z-index: 10050; align-items: center; justify-content: center;';
+        document.body.appendChild(confirmModal);
+    }
+
+    confirmModal.innerHTML = `
+        <div class="modal-content" style="max-width: 460px; width: 92%; text-align: center; padding: 26px 24px; border-radius: 16px;">
+            <div style="width: 64px; height: 64px; border-radius: 50%; background: #fef2f2; color: #ef4444; border: 2px solid #fecaca; display: inline-flex; align-items: center; justify-content: center; font-size: 1.9rem; margin-bottom: 12px;">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <h3 style="margin: 0 0 8px 0; font-size: 1.25rem; font-weight: 800; color: #0f172a;">Xác nhận hủy lịch đặt sân?</h3>
+            <p style="color: #475569; font-size: 0.9rem; line-height: 1.5; margin-bottom: 14px;">
+                Bạn có chắc chắn muốn hủy <strong>${remainingCount === 0 ? `toàn bộ ${selectedCount} trận` : `${selectedCount} trận đã chọn (giữ lại ${remainingCount} trận)`}</strong> trong hóa đơn <strong>#${customerCancelInvoiceContext.maHoaDon}</strong> không?
+            </p>
+            <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 14px; text-align: left; font-size: 0.83rem; color: #334155; max-height: 140px; overflow-y: auto; margin-bottom: 14px;">
+                <ul style="margin: 0; padding-left: 18px;">${labelsHtml}</ul>
+            </div>
+            <div style="background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 10px; padding: 10px 14px; margin-bottom: 20px; font-size: 0.88rem; color: #065f46;">
+                Tổng tiền cọc hoàn về Ví điện tử:
+                <strong style="font-size: 1.08rem; color: #047857; display: block; margin-top: 2px;">+${totalRefund.toLocaleString('vi-VN')}đ</strong>
+            </div>
+            <div style="display: flex; gap: 10px; justify-content: center;">
+                <button type="button" id="btn-cust-back-inv-cancel" class="btn-outline" style="flex: 1; padding: 10px;" onclick="document.getElementById('cust-inv-final-confirm-modal').style.display='none'">Quay lại</button>
+                <button type="button" id="btn-cust-confirm-cancel-invoice" class="btn-primary" style="flex: 1.3; padding: 10px; background: #ef4444; border-color: #ef4444; font-weight: 700;" onclick="executeCancelInvoiceCustomer()">
+                    <i class="fa-solid fa-check"></i> Chắc chắn hủy
+                </button>
+            </div>
+        </div>
+    `;
+    confirmModal.style.display = 'flex';
 };
 
 window.executeCancelInvoiceCustomer = async function() {
-    if (!pendingCancelInvoiceId) return;
-    const btn = document.getElementById('btn-confirm-cancel-invoice');
-    const alertBox = document.getElementById('cancel-invoice-alert');
-    btn.disabled = true;
-    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
-    alertBox.style.display = 'none';
+    const maHoaDon = customerCancelInvoiceContext.maHoaDon;
+    if (!maHoaDon) return;
+
+    const selectedIds = Array.from(document.querySelectorAll('.cust-inv-cancel-cb:checked')).map(cb => cb.value);
+    if (selectedIds.length === 0) return;
+
+    const btn = document.getElementById('btn-cust-confirm-cancel-invoice');
+    const btnBack = document.getElementById('btn-cust-back-inv-cancel');
+    if (btn) {
+        btn.disabled = true;
+        btn.style.opacity = '0.7';
+        btn.style.cursor = 'not-allowed';
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
+    }
+    if (btnBack) {
+        btnBack.disabled = true;
+        btnBack.style.opacity = '0.5';
+        btnBack.style.cursor = 'not-allowed';
+    }
 
     try {
-        const res = await fetch(`${API_BASE_URL}/hoa-don-dat-san/${pendingCancelInvoiceId}/huy`, {
+        const res = await fetch(`${API_BASE_URL}/hoa-don-dat-san/${maHoaDon}/huy`, {
             method: 'PUT',
-            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' }
+            headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'X-Socket-ID': window.Echo ? window.Echo.socketId() : ''
+            },
+            body: JSON.stringify({ ma_dat_sans: selectedIds })
         });
         const data = await res.json();
+
+        const finalModal = document.getElementById('cust-inv-final-confirm-modal');
+        if (finalModal) finalModal.style.display = 'none';
+
         if (res.ok && data.success) {
-            alertBox.textContent = data.message;
-            alertBox.className = 'modal-alert success';
-            alertBox.style.display = 'block';
+            closeCancelInvoiceModal();
             syncUserWallet();
-            setTimeout(() => {
-                document.getElementById('cancel-invoice-modal').style.display = 'none';
-                loadMyBookingsData();
-            }, 1500);
+            loadMyBookingsData();
+            showToast(data.message || 'Hủy lịch đặt sân thành công!');
         } else {
-            btn.disabled = false;
-            btn.innerHTML = 'Đồng ý hủy hóa đơn';
             const errMsg = data.message || 'Không thể hủy hóa đơn!';
             if (isOverdueCancelError(errMsg)) {
-                document.getElementById('cancel-invoice-modal').style.display = 'none';
+                closeCancelInvoiceModal();
                 showCancelOverdueModal(errMsg, data);
             } else {
-                alertBox.textContent = errMsg;
-                alertBox.className = 'modal-alert error';
-                alertBox.style.display = 'block';
+                const alertBox = document.getElementById('cust-inv-cancel-alert');
+                if (alertBox) {
+                    alertBox.textContent = errMsg;
+                    alertBox.className = 'modal-alert error';
+                    alertBox.style.display = 'block';
+                }
             }
         }
     } catch (e) {
-        alertBox.textContent = 'Lỗi kết nối máy chủ!';
-        alertBox.className = 'modal-alert error';
-        alertBox.style.display = 'block';
-        btn.disabled = false;
-        btn.innerHTML = 'Đồng ý hủy hóa đơn';
+        const finalModal = document.getElementById('cust-inv-final-confirm-modal');
+        if (finalModal) finalModal.style.display = 'none';
+        const alertBox = document.getElementById('cust-inv-cancel-alert');
+        if (alertBox) {
+            alertBox.textContent = 'Lỗi kết nối máy chủ!';
+            alertBox.className = 'modal-alert error';
+            alertBox.style.display = 'block';
+        }
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.style.opacity = '1';
+            btn.style.cursor = 'pointer';
+            btn.innerHTML = '<i class="fa-solid fa-check"></i> Chắc chắn hủy';
+        }
+        if (btnBack) {
+            btnBack.disabled = false;
+            btnBack.style.opacity = '1';
+            btnBack.style.cursor = 'pointer';
+        }
     }
 };
 
@@ -4508,8 +4717,8 @@ window.openCustomerTourFinalConfirmModal = function() {
                 <strong style="font-size: 1.08rem; color: #047857; display: block; margin-top: 2px;">+${totalRefund.toLocaleString('vi-VN')}đ</strong>
             </div>
             <div style="display: flex; gap: 10px; justify-content: center;">
-                <button type="button" class="btn-outline" style="flex: 1; padding: 10px;" onclick="document.getElementById('cust-tour-final-confirm-modal').style.display='none'">Quay lại</button>
-                <button type="button" id="btn-confirm-cancel-tour" class="btn-primary" style="flex: 1.3; padding: 10px; background: #ef4444; border-color: #ef4444; font-weight: 700;" onclick="executeCancelTournament()">
+                <button type="button" id="btn-cust-back-tour-cancel" class="btn-outline" style="flex: 1; padding: 10px;" onclick="document.getElementById('cust-tour-final-confirm-modal').style.display='none'">Quay lại</button>
+                <button type="button" id="btn-cust-confirm-cancel-tour" class="btn-primary" style="flex: 1.3; padding: 10px; background: #ef4444; border-color: #ef4444; font-weight: 700;" onclick="executeCancelTournament()">
                     <i class="fa-solid fa-check"></i> Chắc chắn hủy
                 </button>
             </div>
@@ -4525,10 +4734,18 @@ async function executeCancelTournament() {
     const selectedIds = Array.from(document.querySelectorAll('.cust-tour-cancel-cb:checked')).map(cb => cb.value);
     if (selectedIds.length === 0) return;
 
-    const btn = document.getElementById('btn-confirm-cancel-tour');
+    const btn = document.getElementById('btn-cust-confirm-cancel-tour');
+    const btnBack = document.getElementById('btn-cust-back-tour-cancel');
     if (btn) {
         btn.disabled = true;
+        btn.style.opacity = '0.7';
+        btn.style.cursor = 'not-allowed';
         btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
+    }
+    if (btnBack) {
+        btnBack.disabled = true;
+        btnBack.style.opacity = '0.5';
+        btnBack.style.cursor = 'not-allowed';
     }
 
     try {
@@ -4577,7 +4794,14 @@ async function executeCancelTournament() {
     } finally {
         if (btn) {
             btn.disabled = false;
+            btn.style.opacity = '1';
+            btn.style.cursor = 'pointer';
             btn.innerHTML = '<i class="fa-solid fa-check"></i> Chắc chắn hủy';
+        }
+        if (btnBack) {
+            btnBack.disabled = false;
+            btnBack.style.opacity = '1';
+            btnBack.style.cursor = 'pointer';
         }
     }
 }

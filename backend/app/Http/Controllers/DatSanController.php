@@ -2514,18 +2514,33 @@ class DatSanController extends Controller
             return response()->json(['success' => false, 'message' => 'Không tìm thấy hóa đơn đặt sân!']);
         }
 
-        $cacTranDaCoc = DatSan::with(['khungGio', 'sanBong.cumSan'])
+        $tatCaTranDaCoc = DatSan::with(['khungGio', 'sanBong.cumSan'])
             ->whereHas('chiTietHoaDon', function ($q) use ($maHoaDon) {
                 $q->where('MaHoaDonDatSan', $maHoaDon);
             })
             ->where('TrangThai', 'DaCoc')
             ->get();
 
-        if ($cacTranDaCoc->isEmpty()) {
+        if ($tatCaTranDaCoc->isEmpty()) {
             return response()->json(['success' => false, 'message' => 'Hóa đơn này không còn trận nào ở trạng thái Đã cọc để hủy!']);
         }
 
-        foreach ($cacTranDaCoc as $ds) {
+        // Lọc các trận khách chọn hủy (nếu không truyền ma_dat_sans thì mặc định hủy toàn bộ trận Đã cọc)
+        $selectedIds = $request->input('ma_dat_sans', []);
+        if (is_array($selectedIds) && count($selectedIds) > 0) {
+            $selectedStrIds = array_map('strval', $selectedIds);
+            $cacTranCanHuy = $tatCaTranDaCoc->filter(function ($ds) use ($selectedStrIds) {
+                return in_array((string) $ds->MaDatSan, $selectedStrIds, true);
+            })->values();
+        } else {
+            $cacTranCanHuy = $tatCaTranDaCoc;
+        }
+
+        if ($cacTranCanHuy->isEmpty()) {
+            return response()->json(['success' => false, 'message' => 'Vui lòng chọn ít nhất 1 trận ở trạng thái Đã cọc để hủy!']);
+        }
+
+        foreach ($cacTranCanHuy as $ds) {
             if ($ds->MaGiaiDau !== null) {
                 return response()->json(['success' => false, 'message' => 'Hóa đơn giải đấu vui lòng hủy tại tab Giải đấu!']);
             }
@@ -2540,19 +2555,21 @@ class DatSanController extends Controller
                 );
                 return response()->json(array_merge([
                     'success' => false,
-                    'message' => "Không thể hủy cả hóa đơn vì trận [{$ds->sanBong->TenSan} - {$gioFormat} ngày {$ngayFormat}] đã sát giờ đá (< 10 tiếng). Bạn có thể hủy lẻ các trận khác hoặc gửi Yêu cầu hủy gấp!"
+                    'message' => "Không thể hủy vì trận [{$ds->sanBong->TenSan} - {$gioFormat} ngày {$ngayFormat}] đã sát giờ đá (< 10 tiếng). Bạn có thể bỏ chọn trận này để hủy các trận còn lại hoặc gửi Yêu cầu hủy gấp!"
                 ], $contact));
             }
         }
 
+        $tongTranDaCocBanDau = $tatCaTranDaCoc->count();
+        $soTranHuy = $cacTranCanHuy->count();
+        $laHuyToanBo = ($soTranHuy === $tongTranDaCocBanDau);
+        $idsCanHuy = $cacTranCanHuy->pluck('MaDatSan')->map(fn($id) => (string) $id)->toArray();
+
         DB::beginTransaction();
         try {
-            $tongTienHoan = $cacTranDaCoc->sum('TienCoc');
-            $soTranHuy = $cacTranDaCoc->count();
+            $tongTienHoan = (float) $cacTranCanHuy->sum('TienCoc');
 
-            DatSan::whereHas('chiTietHoaDon', function ($q) use ($maHoaDon) {
-                    $q->where('MaHoaDonDatSan', $maHoaDon);
-                })
+            DatSan::whereIn('MaDatSan', $idsCanHuy)
                 ->where('TrangThai', 'DaCoc')
                 ->update(['TrangThai' => 'DaHuy']);
 
@@ -2562,6 +2579,10 @@ class DatSanController extends Controller
             $soDuSau = $soDuTruoc + $tongTienHoan;
             $user->update(['SoDuVi' => $soDuSau]);
 
+            $noiDungGD = $laHuyToanBo
+                ? "Hoàn cọc hủy toàn bộ hóa đơn #{$maHoaDon} ({$soTranHuy} trận)"
+                : "Hoàn cọc hủy {$soTranHuy} trận trong hóa đơn #{$maHoaDon}";
+
             GiaoDich::create([
                 'MaNguoiDung'  => $user->MaNguoiDung,
                 'LoaiGiaoDich' => 'HoanTienHuySan',
@@ -2569,7 +2590,7 @@ class DatSanController extends Controller
                 'SoTien'       => $tongTienHoan,
                 'SoDuTruoc'    => $soDuTruoc,
                 'SoDuSau'      => $soDuSau,
-                'NoiDung'      => "Hoàn cọc hủy toàn bộ hóa đơn #{$maHoaDon} ({$soTranHuy} trận)"
+                'NoiDung'      => $noiDungGD
             ]);
 
             DB::commit();
@@ -2582,7 +2603,7 @@ class DatSanController extends Controller
                 $thoiGianHuy = now()->format('H:i - d/m/Y');
 
                 $dsTranHtml = '';
-                foreach ($cacTranDaCoc as $dsItem) {
+                foreach ($cacTranCanHuy as $dsItem) {
                     $tenSanItem = $dsItem->sanBong ? $dsItem->sanBong->TenSan : 'Sân bóng';
                     $cumSanItem = ($dsItem->sanBong && $dsItem->sanBong->cumSan) ? $dsItem->sanBong->cumSan->TenCumSan : '';
                     $ngayItem   = Carbon::parse($dsItem->NgayDa)->format('d/m/Y');
@@ -2591,16 +2612,26 @@ class DatSanController extends Controller
                     $dsTranHtml .= "<li style='margin-bottom:4px;'><strong>Vé #PT-{$dsItem->MaDatSan}:</strong> {$tenSanItem} ({$cumSanItem}) — {$gioItem} ngày {$ngayItem} (Cọc: <strong>{$cocItem}</strong>)</li>";
                 }
 
-                dispatch(function () use ($emailNhan, $tenKhach, $maHoaDon, $soTranHuy, $tongHoanStr, $soDuSauStr, $thoiGianHuy, $dsTranHtml) {
+                $tieuDeMail = $laHuyToanBo
+                    ? "XÁC NHẬN HỦY HÓA ĐƠN ĐẶT SÂN (#{$maHoaDon})"
+                    : "XÁC NHẬN HỦY {$soTranHuy} TRẬN TRONG HÓA ĐƠN (#{$maHoaDon})";
+                $moTaMail = $laHuyToanBo
+                    ? "Hệ thống <strong>DN Football</strong> xác nhận bạn đã hủy toàn bộ <strong>{$soTranHuy} trận</strong> thuộc Hóa đơn <strong>#{$maHoaDon}</strong> vào lúc {$thoiGianHuy}:"
+                    : "Hệ thống <strong>DN Football</strong> xác nhận bạn đã hủy <strong>{$soTranHuy} trận</strong> dưới đây thuộc Hóa đơn <strong>#{$maHoaDon}</strong> vào lúc {$thoiGianHuy} (các trận còn lại trong hóa đơn vẫn giữ nguyên hiệu lực):";
+                $subjectMail = $laHuyToanBo
+                    ? "Xác nhận hủy Hóa đơn đặt sân #{$maHoaDon} & Hoàn cọc - DN Football"
+                    : "Xác nhận hủy {$soTranHuy} trận (HĐ #{$maHoaDon}) & Hoàn cọc - DN Football";
+
+                dispatch(function () use ($emailNhan, $tenKhach, $tieuDeMail, $moTaMail, $subjectMail, $tongHoanStr, $soDuSauStr, $dsTranHtml) {
                     try {
                         $html = "
                             <div style='font-family:Arial,sans-serif; max-width:640px; margin:0 auto; color:#0f172a; line-height:1.6; border:1px solid #cbd5e1; border-radius:10px; overflow:hidden;'>
                                 <div style='background:#0b5d3b; color:#fff; padding:18px 22px;'>
-                                    <h2 style='margin:0; font-size:18px;'>XÁC NHẬN HỦY HÓA ĐƠN ĐẶT SÂN (#{$maHoaDon})</h2>
+                                    <h2 style='margin:0; font-size:18px;'>{$tieuDeMail}</h2>
                                 </div>
                                 <div style='padding:20px 22px; background:#fff;'>
                                     <p style='margin-top:0;'>Xin chào <strong>{$tenKhach}</strong>,</p>
-                                    <p>Hệ thống <strong>DN Football</strong> xác nhận bạn đã hủy toàn bộ <strong>{$soTranHuy} trận</strong> thuộc Hóa đơn <strong>#{$maHoaDon}</strong> vào lúc {$thoiGianHuy}:</p>
+                                    <p>{$moTaMail}</p>
                                     <ul style='background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:14px 18px 14px 32px;'>
                                         {$dsTranHtml}
                                     </ul>
@@ -2612,8 +2643,8 @@ class DatSanController extends Controller
                                 </div>
                             </div>
                         ";
-                        Mail::html($html, function ($message) use ($emailNhan, $maHoaDon) {
-                            $message->to($emailNhan)->subject("Xác nhận hủy Hóa đơn đặt sân #{$maHoaDon} & Hoàn cọc - DN Football");
+                        Mail::html($html, function ($message) use ($emailNhan, $subjectMail) {
+                            $message->to($emailNhan)->subject($subjectMail);
                         });
                     } catch (\Exception $e) {
                         \Illuminate\Support\Facades\Log::error('Lỗi gửi mail huyHoaDonKhachHang: ' . $e->getMessage());
@@ -2624,9 +2655,13 @@ class DatSanController extends Controller
             broadcast(new \App\Events\AdminDataUpdated())->toOthers();
             broadcast(new \App\Events\SystemDataUpdated())->toOthers();
 
+            $phamViText = $laHuyToanBo
+                ? "toàn bộ {$soTranHuy} trận trong hóa đơn #{$maHoaDon}"
+                : "{$soTranHuy}/{$tongTranDaCocBanDau} trận trong hóa đơn #{$maHoaDon}";
+
             return response()->json([
                 'success' => true,
-                'message' => "Đã hủy thành công toàn bộ {$soTranHuy} trận trong hóa đơn #{$maHoaDon} và hoàn " . number_format($tongTienHoan, 0, ',', '.') . "đ vào ví!"
+                'message' => "Đã hủy thành công {$phamViText} và hoàn " . number_format($tongTienHoan, 0, ',', '.') . "đ vào ví!"
             ]);
         } catch (\Exception $e) {
             DB::rollBack();
