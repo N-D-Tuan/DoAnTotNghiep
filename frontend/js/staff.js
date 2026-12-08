@@ -22,6 +22,8 @@ let currentLoaiSanId = null;
 
 let staffChartInstance = null;
 let staffDashboardFilterTime = 'hom_nay';
+let staffDashboardFilterFrom = '';
+let staffDashboardFilterTo = '';
 
 // 2. DOM READY
 document.addEventListener('DOMContentLoaded', () => {
@@ -733,6 +735,14 @@ async function renderManHinhThuNgan() {
     
     staffDashboardFilterTime = 'hom_nay';
 
+    const nowStaff = new Date();
+    const pad2 = n => String(n).padStart(2, '0');
+    const todayYmdStaff = `${nowStaff.getFullYear()}-${pad2(nowStaff.getMonth() + 1)}-${pad2(nowStaff.getDate())}`;
+    const weekAgoStaff = new Date(nowStaff);
+    weekAgoStaff.setDate(nowStaff.getDate() - 6);
+    staffDashboardFilterFrom = `${weekAgoStaff.getFullYear()}-${pad2(weekAgoStaff.getMonth() + 1)}-${pad2(weekAgoStaff.getDate())}`;
+    staffDashboardFilterTo = todayYmdStaff;
+
     // Tự động lấy ID Cụm sân của chính nhân viên này
     const cumSanId = currentUser.ID_CumSan;
 
@@ -861,27 +871,42 @@ async function renderManHinhThuNgan() {
             <!-- BIỂU ĐỒ DOANH THU & CHI PHÍ -->
             <div class="chart-layout" style="margin-bottom: 24px;">
                 <div class="panel">
-                    <div class="panel-header" style="display:flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 15px; border-bottom: 1px solid #f1f5f9; padding-bottom: 20px;">
+                    <div class="panel-header" style="display:flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 15px; border-bottom: 1px solid #f1f5f9; padding-bottom: 16px;">
                         <div>
                             <div style="font-size: 1.1rem; color: var(--text-dark); margin-bottom: 6px; font-weight: 700;">Biểu đồ doanh thu đặt sân</div>
-                            <div style="display: flex; align-items: baseline; gap: 8px;">
+                            <div style="display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;">
                                 <span id="staff-chart-total-amount" style="font-size: 1.5rem; font-weight: 800; color: #16A34A; letter-spacing: -0.5px;">Đang tải...</span>
                                 <span style="font-size: 0.85rem; color: #64748b; background: #f8fafc; padding: 4px 10px; border-radius: 12px; border: 1px solid #e2e8f0;">
                                     <i class="fa-solid fa-circle-info" style="margin-right: 4px; color: #3b82f6;"></i>Doanh thu đặt sân tại cơ sở
                                 </span>
                             </div>
                         </div>
-                        <div style="display: flex; gap: 10px; align-items: center;">
-                            <select class="form-control" style="width: 170px; border-color: #cbd5e1; font-weight: 500;" onchange="staffDashboardFilterTime=this.value; updateStaffDashboardStats()">
-                                <option value="hom_nay" selected>Hôm nay</option>
-                                <option value="hom_truoc">Hôm qua</option>
-                                <option value="7_ngay">7 ngày gần đây</option>
-                                <option value="30_ngay">1 tháng gần đây</option>
-                                <option value="nam">Năm nay</option>
-                            </select>
-                            <button type="button" class="btn-outline-sm" style="height: 38px; padding: 0 14px; background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" onclick="exportRevenueStatsPDF('staff')">
-                                <i class="fa-solid fa-file-pdf"></i> Xuất thống kê
-                            </button>
+
+                        <!-- Cụm bên phải 2 tầng: Tầng 1 cố định vị trí, Tầng 2 hiện khi chọn Tùy chọn ngày -->
+                        <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 8px; margin-left: auto;">
+                            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: nowrap;">
+                                <select id="staff-chart-time-select" class="form-control" style="width: 175px; height: 38px; padding-top: 0; padding-bottom: 0; border-color: #cbd5e1; font-weight: 500;" onchange="handleStaffDashboardTimeChange(this.value)">
+                                    <option style="padding-bottom: 10px;" value="hom_nay" selected>Hôm nay</option>
+                                    <option value="hom_truoc">Hôm qua</option>
+                                    <option value="7_ngay">7 ngày gần đây</option>
+                                    <option value="30_ngay">1 tháng gần đây</option>
+                                    <option value="nam">Năm nay</option>
+                                    <option value="tuy_chon">Tùy chọn ngày...</option>
+                                </select>
+                                <button type="button" class="btn-outline-sm" style="height: 38px; padding: 0 14px; background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" onclick="exportRevenueStatsPDF('staff')">
+                                    <i class="fa-solid fa-file-pdf"></i> Xuất thống kê
+                                </button>
+                            </div>
+
+                            <div id="staff-chart-custom-range" style="display: none; align-items: center; gap: 6px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 0 8px; height: 36px;">
+                                <span style="font-size: 0.8rem; font-weight: 600; color: #64748b;">Từ</span>
+                                <input type="date" id="staff-chart-from" value="${staffDashboardFilterFrom}" max="${todayYmdStaff}" style="border: none; outline: none; background: transparent; font-size: 0.84rem; font-weight: 700; color: #0f172a; cursor: pointer;" onchange="staffDashboardFilterFrom=this.value">
+                                <span style="font-size: 0.8rem; font-weight: 600; color: #64748b;">đến</span>
+                                <input type="date" id="staff-chart-to" value="${staffDashboardFilterTo}" max="${todayYmdStaff}" style="border: none; outline: none; background: transparent; font-size: 0.84rem; font-weight: 700; color: #0f172a; cursor: pointer;" onchange="staffDashboardFilterTo=this.value">
+                                <button type="button" class="btn-primary" style="height: 26px; padding: 0 12px; font-size: 0.78rem; border-radius: 6px; font-weight: 700;" onclick="applyStaffDashboardCustomRange()">
+                                    <i class="fa-solid fa-filter"></i> Lọc
+                                </button>
+                            </div>
                         </div>
                     </div>
                     <div style="padding: 15px 0;">
@@ -971,13 +996,46 @@ async function updateStaffDailyStats(cumSanId) {
 // ======================================================
 // HÀM VẼ BIỂU ĐỒ DOANH THU NHÂN VIÊN
 // ======================================================
+window.handleStaffDashboardTimeChange = function(val) {
+    staffDashboardFilterTime = val;
+    const rangeBox = document.getElementById('staff-chart-custom-range');
+    if (rangeBox) {
+        rangeBox.style.display = (val === 'tuy_chon') ? 'inline-flex' : 'none';
+    }
+    if (val === 'tuy_chon') {
+        applyStaffDashboardCustomRange();
+    } else {
+        updateStaffDashboardStats();
+    }
+};
+
+window.applyStaffDashboardCustomRange = function() {
+    const fromVal = document.getElementById('staff-chart-from')?.value || '';
+    const toVal = document.getElementById('staff-chart-to')?.value || '';
+
+    if (!fromVal || !toVal) {
+        return showSystemModal('Thiếu ngày lọc', 'Vui lòng chọn đầy đủ Từ ngày và Đến ngày!', 'error');
+    }
+    if (fromVal > toVal) {
+        return showSystemModal('Khoảng ngày không hợp lệ', 'Ngày bắt đầu không được lớn hơn ngày kết thúc!', 'error');
+    }
+
+    staffDashboardFilterFrom = fromVal;
+    staffDashboardFilterTo = toVal;
+    staffDashboardFilterTime = 'tuy_chon';
+    updateStaffDashboardStats();
+};
+
 async function updateStaffDashboardStats() {
     const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user'));
     if (!document.getElementById('staffRevenueChart')) return;
 
     try {
         const cumSanId = currentUser.MaCumSan || currentUser.ID_CumSan;
-        const response = await fetch(`${API_BASE_URL}/admin/thong-ke?id_cum_san=${cumSanId}&time_filter=${staffDashboardFilterTime}`);
+        const customRangeQuery = staffDashboardFilterTime === 'tuy_chon'
+            ? `&tu_ngay=${encodeURIComponent(staffDashboardFilterFrom)}&den_ngay=${encodeURIComponent(staffDashboardFilterTo)}`
+            : '';
+        const response = await fetch(`${API_BASE_URL}/admin/thong-ke?id_cum_san=${cumSanId}&time_filter=${staffDashboardFilterTime}${customRangeQuery}`);
         const res = await response.json();
 
         if (!res.success) return;
@@ -997,7 +1055,8 @@ async function updateStaffDashboardStats() {
             staffChartInstance.destroy();
         }
 
-        const chartType = (staffDashboardFilterTime === 'hom_nay' || staffDashboardFilterTime === 'hom_truoc') ? 'bar' : 'line';
+        const isSingleDayChart = (staffDashboardFilterTime === 'hom_nay' || staffDashboardFilterTime === 'hom_truoc' || (staffDashboardFilterTime === 'tuy_chon' && staffDashboardFilterFrom === staffDashboardFilterTo));
+        const chartType = isSingleDayChart ? 'bar' : 'line';
 
         staffChartInstance = new Chart(ctx, {
             type: chartType,
@@ -6399,8 +6458,26 @@ window.exportRevenueStatsPDF = async function(mode = 'admin') {
         : (typeof dashboardFilterTime !== 'undefined' ? dashboardFilterTime : 'hom_nay');
     const canvasId = isStaff ? 'staffRevenueChart' : 'revenueChart';
 
+    let customRangeQuery = '';
+    if (timeFilter === 'tuy_chon') {
+        const fromVal = isStaff
+            ? (document.getElementById('staff-chart-from')?.value || (typeof staffDashboardFilterFrom !== 'undefined' ? staffDashboardFilterFrom : ''))
+            : (document.getElementById('admin-chart-from')?.value || (typeof dashboardFilterFrom !== 'undefined' ? dashboardFilterFrom : ''));
+        const toVal = isStaff
+            ? (document.getElementById('staff-chart-to')?.value || (typeof staffDashboardFilterTo !== 'undefined' ? staffDashboardFilterTo : ''))
+            : (document.getElementById('admin-chart-to')?.value || (typeof dashboardFilterTo !== 'undefined' ? dashboardFilterTo : ''));
+
+        if (!fromVal || !toVal) {
+            return showSystemModal('Thiếu ngày lọc', 'Vui lòng chọn đầy đủ Từ ngày và Đến ngày trước khi xuất thống kê!', 'error');
+        }
+        if (fromVal > toVal) {
+            return showSystemModal('Khoảng ngày không hợp lệ', 'Ngày bắt đầu không được lớn hơn ngày kết thúc!', 'error');
+        }
+        customRangeQuery = `&tu_ngay=${encodeURIComponent(fromVal)}&den_ngay=${encodeURIComponent(toVal)}`;
+    }
+
     try {
-        const res = await fetch(`${API_BASE_URL}/admin/thong-ke/xuat-bao-cao?id_cum_san=${idCumSan}&time_filter=${timeFilter}`);
+        const res = await fetch(`${API_BASE_URL}/admin/thong-ke/xuat-bao-cao?id_cum_san=${idCumSan}&time_filter=${timeFilter}${customRangeQuery}`);
         const json = await res.json();
         if (!json.success || !json.data) {
             return showSystemModal('Lỗi', json.message || 'Không thể tải dữ liệu báo cáo!', 'error');
