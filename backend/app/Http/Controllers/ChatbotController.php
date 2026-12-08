@@ -20,6 +20,8 @@ use App\Models\GiaiDau;
 use App\Models\GiaoDich;
 use App\Models\KhuyenMai;
 use App\Models\DanhGia;
+use App\Models\YeuCauHuyGap;
+use App\Models\HoaDonDatSan;
 
 class ChatbotController extends Controller
 {
@@ -132,22 +134,23 @@ class ChatbotController extends Controller
                     ],
                     [
                         'name' => 'kiemTraLichTrong',
-                        'description' => 'Kiểm tra lịch trống tại một cụm sân vào một ngày cụ thể. Có thể kiểm tra tất cả các sân con trong cụm sân, hoặc lọc theo loại sân (Sân 5, Sân 7, Sân 11), hoặc kiểm tra riêng 1 sân con cụ thể (Sân 1, Sân 2...). QUAN TRỌNG: Nếu khách chỉ nói cụm sân (hoặc cụm sân + loại sân) mà KHÔNG nói rõ sân con số mấy (hoặc nói "sân nào cũng được"), hãy gọi NGAY hàm này và ĐỂ TRỐNG tham số ten_san_bong để hệ thống tự động liệt kê tất cả các sân con phù hợp, TUYỆT ĐỐI KHÔNG hỏi vặn lại khách là muốn xem sân số mấy.',
+                        'description' => 'Kiểm tra lịch trống theo ngày. Có thể lọc theo cụm sân cụ thể, theo phường/khu vực (VD: Hải Châu, Hòa Cường, Thanh Khê...), theo loại sân (Sân 5, Sân 7, Sân 11), theo sân con, HOẶC quét toàn bộ hệ thống tại Đà Nẵng nếu khách không nêu tên cụm sân. QUAN TRỌNG: Không hỏi vặn khách muốn sân số mấy hay cụm sân nào nếu khách hỏi chung chung ở Đà Nẵng hoặc theo phường.',
                         'parameters' => [
                             'type' => 'OBJECT',
                             'properties' => [
-                                'ten_cum_san'  => ['type' => 'STRING', 'description' => 'Tên cụm sân (VD: Đa Phước, An Phúc)'],
-                                'ten_loai_san' => ['type' => 'STRING', 'description' => 'Tùy chọn: Loại sân khách muốn tìm (VD: "Sân 5", "Sân 7", "Sân 11"). Bỏ trống nếu khách không chỉ định loại sân.'],
-                                'ten_san_bong' => ['type' => 'STRING', 'description' => 'Tùy chọn: Tên sân con cụ thể (VD: "Sân 1", "Sân 2"). Bỏ trống nếu khách không nêu đích danh sân số mấy hoặc nói "sân nào cũng được".'],
-                                'ngay_da'      => ['type' => 'STRING', 'description' => 'Ngày khách muốn đá, bắt buộc định dạng YYYY-MM-DD. Hãy tự suy luận dựa vào ngày hiện tại.'],
-                                'gio_da'       => ['type' => 'STRING', 'description' => 'Giờ bắt đầu đá nếu chỉ hỏi 1 giờ (VD: "15:00", "19:00").'],
+                                'ten_cum_san'  => ['type' => 'STRING', 'description' => 'Tùy chọn: Tên cụm sân (VD: Đa Phước, An Phúc). Bỏ trống nếu khách hỏi chung ở Đà Nẵng hoặc chỉ nêu tên phường.'],
+                                'ten_phuong'   => ['type' => 'STRING', 'description' => 'Tùy chọn: Tên phường/xã/khu vực (VD: Hòa Cường, Thanh Bình, Hải Châu).'],
+                                'ten_loai_san' => ['type' => 'STRING', 'description' => 'Tùy chọn: Loại sân (VD: "Sân 5", "Sân 7", "Sân 11").'],
+                                'ten_san_bong' => ['type' => 'STRING', 'description' => 'Tùy chọn: Tên sân con (VD: "Sân 1", "Sân 2"). Bỏ trống nếu khách không nêu đích danh.'],
+                                'ngay_da'      => ['type' => 'STRING', 'description' => 'Ngày khách muốn đá, bắt buộc định dạng YYYY-MM-DD.'],
+                                'gio_da'       => ['type' => 'STRING', 'description' => 'Giờ bắt đầu đá nếu chỉ hỏi 1 giờ (VD: "19:00").'],
                                 'danh_sach_gio' => [
                                     'type' => 'ARRAY',
                                     'items' => ['type' => 'STRING'],
-                                    'description' => 'Danh sách giờ khách muốn kiểm tra. Nếu khách hỏi 1 KHOẢNG thời gian (VD: "từ 17h đến 20h"), liệt kê các giờ bắt đầu ca (VD: ["17:00", "18:00", "19:00"]). Nếu khách hỏi giờ lẻ như "17h30", truyền ["17:30"] để hệ thống báo lỗi giờ lẻ.'
+                                    'description' => 'Danh sách giờ khách muốn kiểm tra (VD: ["17:00", "18:00", "19:00"]).'
                                 ]
                             ],
-                            'required' => ['ten_cum_san', 'ngay_da']
+                            'required' => ['ngay_da']
                         ]
                     ],
                     [
@@ -167,7 +170,48 @@ class ChatbotController extends Controller
                     ],
                     [
                         'name' => 'traCuuLichSuDatSan',
-                        'description' => 'Tra cứu danh sách các lịch đặt sân SẮP TỚI (từ hôm nay trở đi) và ĐANG Ở TRẠNG THÁI ĐÃ CỌC của chính khách hàng này (kèm mã vé #PT-..., #GD-... và mã hóa đơn).'
+                        'description' => 'Tra cứu lịch sử đặt sân của chính khách hàng. Hỗ trợ xem lịch sắp tới (Đã cọc), lịch đã hoàn thành, đã hủy, không đến hoặc tất cả, có thể lọc theo khoảng ngày.',
+                        'parameters' => [
+                            'type' => 'OBJECT',
+                            'properties' => [
+                                'trang_thai' => [
+                                    'type' => 'STRING',
+                                    'description' => 'Chọn 1 trong các giá trị: "SapToi" (mặc định - lịch từ hôm nay trở đi đang Đã cọc), "HoanThanh", "DaHuy", "KhongDen", "TatCa".'
+                                ],
+                                'tu_ngay'  => ['type' => 'STRING', 'description' => 'Tùy chọn: Lọc từ ngày YYYY-MM-DD.'],
+                                'den_ngay' => ['type' => 'STRING', 'description' => 'Tùy chọn: Lọc đến ngày YYYY-MM-DD.']
+                            ]
+                        ]
+                    ],
+                    [
+                        'name' => 'traCuuThoiTiet7Ngay',
+                        'description' => 'Tra cứu dự báo thời tiết thực tế (nhiệt độ, xác suất mưa, lượng mưa, kiểu thời tiết) trong vòng 7 ngày tới tại một cụm sân cụ thể hoặc tại TP. Đà Nẵng.',
+                        'parameters' => [
+                            'type' => 'OBJECT',
+                            'properties' => [
+                                'ten_cum_san' => ['type' => 'STRING', 'description' => 'Tùy chọn: Tên cụm sân (VD: Đa Phước, An Phúc). Bỏ trống nếu khách hỏi thời tiết chung ở Đà Nẵng.'],
+                                'ngay_da'     => ['type' => 'STRING', 'description' => 'Tùy chọn: Ngày cần xem định dạng YYYY-MM-DD (trong phạm vi 7 ngày từ hôm nay). Bỏ trống nếu khách hỏi dự báo nhiều ngày / cả tuần.'],
+                                'gio_da'      => ['type' => 'STRING', 'description' => 'Tùy chọn: Giờ cụ thể cần xem (VD: "19:00").']
+                            ]
+                        ]
+                    ],
+                    [
+                        'name' => 'traCuuYeuCauHuyGap',
+                        'description' => 'Tra cứu danh sách và trạng thái các đơn Yêu cầu hủy sân gấp (Chờ duyệt, Đã duyệt, Từ chối kèm lý do từ chối) của chính khách hàng.'
+                    ],
+                    [
+                        'name' => 'traCuuHoaDonDatSan',
+                        'description' => 'Tra cứu chi tiết Hóa đơn đặt sân của chính khách hàng (gồm mã hóa đơn, tổng tiền sân gốc, giảm giá khuyến mãi, thuế VAT 8%, tổng hóa đơn, tiền đã cọc, số tiền còn phải trả tại sân và danh sách các trận trong hóa đơn).',
+                        'parameters' => [
+                            'type' => 'OBJECT',
+                            'properties' => [
+                                'ma_hoa_don' => ['type' => 'STRING', 'description' => 'Tùy chọn: Mã hóa đơn cụ thể (VD: HDDS001). Bỏ trống để xem 5 hóa đơn gần nhất.']
+                            ]
+                        ]
+                    ],
+                    [
+                        'name' => 'traCuuThongTinCaNhan',
+                        'description' => 'Tra cứu thông tin hồ sơ cá nhân của chính khách hàng đang đăng nhập (Họ tên, SĐT, Email, VNeID, Số dư ví, và thông tin tài khoản ngân hàng đã liên kết hay chưa).'
                     ],
                     [
                         'name' => 'traCuuLichSuGiaoDich',
@@ -193,6 +237,44 @@ class ChatbotController extends Controller
                                 ]
                             ],
                             'required' => ['ten_cum_san', 'ten_san_bong', 'ngay_da', 'danh_sach_gio']
+                        ]
+                    ],
+                    [
+                        'name' => 'xemGioHang',
+                        'description' => 'Xem danh sách các sân bóng đang có trong giỏ hàng hiện tại của khách hàng, kèm tổng số ca, tổng tiền sân gốc và tiền cọc dự kiến (30%). Gọi ngay hàm này khi khách hỏi "giỏ hàng có gì", "xem giỏ hàng", "tôi đã chọn những sân nào", "tổng tiền trong giỏ bao nhiêu".'
+                    ],
+                    [
+                        'name' => 'xoaKhoiGioHang',
+                        'description' => 'Xóa một, nhiều hoặc toàn bộ sân bóng ra khỏi giỏ hàng hiện tại của khách hàng. Gọi hàm này khi khách yêu cầu "xóa sân ... khỏi giỏ", "bỏ khung giờ ... trong giỏ", "xóa mục số ...", hoặc "xóa hết giỏ hàng".',
+                        'parameters' => [
+                            'type' => 'OBJECT',
+                            'properties' => [
+                                'xoa_tat_ca' => [
+                                    'type' => 'BOOLEAN',
+                                    'description' => 'Đặt là true nếu khách muốn xóa toàn bộ / làm trống giỏ hàng.'
+                                ],
+                                'so_thu_tu' => [
+                                    'type' => 'INTEGER',
+                                    'description' => 'Số thứ tự của mục trong giỏ hàng (1, 2, 3...) nếu khách nói "xóa sân số 1", "xóa mục thứ 2".'
+                                ],
+                                'ten_cum_san' => [
+                                    'type' => 'STRING',
+                                    'description' => 'Tùy chọn: Tên cụm sân cần xóa khỏi giỏ (VD: Đa Phước).'
+                                ],
+                                'ten_san_bong' => [
+                                    'type' => 'STRING',
+                                    'description' => 'Tùy chọn: Tên sân con cần xóa khỏi giỏ (VD: Sân 1, Sân 2).'
+                                ],
+                                'ngay_da' => [
+                                    'type' => 'STRING',
+                                    'description' => 'Tùy chọn: Ngày đá cần xóa định dạng YYYY-MM-DD.'
+                                ],
+                                'danh_sach_gio' => [
+                                    'type' => 'ARRAY',
+                                    'items' => ['type' => 'STRING'],
+                                    'description' => 'Tùy chọn: Danh sách giờ bắt đầu của các ca cần xóa (VD: ["17:00"] hoặc ["17:00", "18:00"]).'
+                                ]
+                            ]
                         ]
                     ]
                 ]
@@ -230,6 +312,14 @@ class ChatbotController extends Controller
                            - Khách hỏi số dư ví hoặc lịch sử giao dịch của mình -> Gọi `traCuuLichSuGiaoDich`.
                            - Khách hỏi về giải đấu của mình -> Gọi `traCuuGiaiDauCaNhan`.
                            - Khách yêu cầu ĐẶT SÂN / THÊM VÀO GIỎ HÀNG -> Gọi `themVaoGioHang`.
+                           - Khách hỏi dự báo thời tiết, trời có mưa không trong 7 ngày tới (ở 1 cụm sân hoặc ở Đà Nẵng) -> Gọi `traCuuThoiTiet7Ngay`.
+                           - Khách hỏi lịch trống ở 1 cụm sân, HOẶC ở 1 phường/khu vực, HOẶC hỏi chung ở Đà Nẵng (VD: Tối nay 19h ở Đà Nẵng còn sân 7 nào trống không?) -> Gọi NGAY `kiemTraLichTrong` (truyền `ten_phuong` nếu có, bỏ trống `ten_cum_san` nếu khách không nêu cụm sân).
+                           - Khách hỏi lịch đặt sân sắp tới, đã đá xong, đã hủy hoặc lịch sử đặt sân theo ngày -> Gọi `traCuuLichSuDatSan` với `trang_thai` phù hợp.
+                           - Khách hỏi trạng thái đơn xin hủy sân gấp (đã duyệt chưa, sao bị từ chối...) -> Gọi `traCuuYeuCauHuyGap`.
+                           - Khách hỏi chi tiết hóa đơn, tiền còn phải trả tại sân, VAT/khuyến mãi của đơn đặt -> Gọi `traCuuHoaDonDatSan`.
+                           - Khách hỏi thông tin cá nhân, SĐT, Email, VNeID hoặc đã liên kết tài khoản ngân hàng chưa -> Gọi `traCuuThongTinCaNhan`.
+                           - Khách hỏi giỏ hàng đang có những sân nào, tổng tiền giỏ hàng bao nhiêu -> Gọi `xemGioHang`.
+                           - Khách yêu cầu xóa sân / bỏ khung giờ khỏi giỏ hàng hoặc xóa toàn bộ giỏ hàng -> Gọi `xoaKhoiGioHang`.
                         6. QUY ĐỊNH NGHIÊM NGẶT VỀ THỜI GIAN (CẤM GIỜ LẺ):
                            - Hệ thống CHỈ hỗ trợ các khung giờ chẵn theo từng tiếng (VD: 06:00 - 07:00, 17:00 - 18:00, 18:00 - 19:00, 19:00 - 20:00).
                            - TUYỆT ĐỐI KHÔNG hỗ trợ giờ lẻ (như 17:30, 18h30) và KHÔNG cho phép đặt 1 tiếng rưỡi (1.5h). Nếu khách hỏi giá, kiểm tra lịch hoặc đặt sân vào giờ lẻ (VD: 17h30), hãy trả lời rõ ràng là hệ thống không có khung giờ lẻ đó và gợi ý các khung giờ chẵn liền kề."
@@ -281,19 +371,40 @@ class ChatbotController extends Controller
                     $functionResult = $this->thucHienTraCuuChiTietCumSan($arguments['ten_cum_san'] ?? '');
                 } elseif ($functionName === 'kiemTraLichTrong') {
                     $functionResult = $this->thucHienKiemTraLichTrong(
-                        $arguments['ten_cum_san'] ?? '',
+                        $arguments['ten_cum_san'] ?? null,
                         $arguments['ten_san_bong'] ?? null,
                         $arguments['ngay_da'] ?? '',
                         $arguments['danh_sach_gio'] ?? [],
                         $arguments['gio_da'] ?? null,
-                        $arguments['ten_loai_san'] ?? null
+                        $arguments['ten_loai_san'] ?? null,
+                        $arguments['ten_phuong'] ?? null
                     );
                 } elseif ($functionName === 'traCuuKhuyenMaiKhaDung') {
                     $functionResult = $this->thucHienTraCuuKhuyenMaiKhaDung($user->MaNguoiDung);
                 } elseif ($functionName === 'traCuuDanhGiaCumSan') {
                     $functionResult = $this->thucHienTraCuuDanhGiaCumSan($arguments['ten_cum_san'] ?? '');
                 } elseif ($functionName === 'traCuuLichSuDatSan') {
-                    $functionResult = $this->thucHienTraCuuLichSuDatSan($user->MaNguoiDung);
+                    $functionResult = $this->thucHienTraCuuLichSuDatSan(
+                        $user->MaNguoiDung,
+                        $arguments['trang_thai'] ?? 'SapToi',
+                        $arguments['tu_ngay'] ?? null,
+                        $arguments['den_ngay'] ?? null
+                    );
+                } elseif ($functionName === 'traCuuThoiTiet7Ngay') {
+                    $functionResult = $this->thucHienTraCuuThoiTiet7Ngay(
+                        $arguments['ten_cum_san'] ?? null,
+                        $arguments['ngay_da'] ?? null,
+                        $arguments['gio_da'] ?? null
+                    );
+                } elseif ($functionName === 'traCuuYeuCauHuyGap') {
+                    $functionResult = $this->thucHienTraCuuYeuCauHuyGap($user->MaNguoiDung);
+                } elseif ($functionName === 'traCuuHoaDonDatSan') {
+                    $functionResult = $this->thucHienTraCuuHoaDonDatSan(
+                        $user->MaNguoiDung,
+                        $arguments['ma_hoa_don'] ?? null
+                    );
+                } elseif ($functionName === 'traCuuThongTinCaNhan') {
+                    $functionResult = $this->thucHienTraCuuThongTinCaNhan($user);
                 } elseif ($functionName === 'traCuuLichSuGiaoDich') {
                     $functionResult = $this->thucHienTraCuuLichSuGiaoDich($user);
                 } elseif ($functionName === 'traCuuGiaiDauCaNhan') {
@@ -309,6 +420,14 @@ class ChatbotController extends Controller
                     $functionResult = $datSanResult['gemini_text'];
                     if (isset($datSanResult['client_action'])) {
                         $clientAction = $datSanResult['client_action'];
+                    }
+                } elseif ($functionName === 'xemGioHang') {
+                    $functionResult = $this->thucHienXemGioHang($gioHang);
+                } elseif ($functionName === 'xoaKhoiGioHang') {
+                    $xoaResult = $this->thucHienXoaKhoiGioHang($arguments, $gioHang);
+                    $functionResult = $xoaResult['gemini_text'];
+                    if (isset($xoaResult['client_action'])) {
+                        $clientAction = $xoaResult['client_action'];
                     }
                 }
 
@@ -420,6 +539,9 @@ class ChatbotController extends Controller
             throw new \Exception('Không tìm thấy GEMINI_API_KEY trong file .env');
         }
 
+        // Tăng giới hạn thời gian chạy PHP cho request này để đủ xoay hết các key nếu bị chậm
+        @set_time_limit(90);
+
         $totalKeys = count($keys);
         $startIndex = (int) Cache::get('gemini_working_key_index', 0);
         if ($startIndex >= $totalKeys) {
@@ -432,7 +554,16 @@ class ChatbotController extends Controller
             if (empty($key)) continue;
 
             $url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={$key}";
-            $response = Http::withoutVerifying()->timeout(20)->post($url, $payload);
+
+            try {
+                $response = Http::withoutVerifying()
+                    ->connectTimeout(5)
+                    ->timeout(15)
+                    ->post($url, $payload);
+            } catch (\Illuminate\Http\Client\ConnectionException $e) {
+                Log::warning("Gemini API Key " . ($currentIndex + 1) . "/{$totalKeys} bị timeout/lỗi kết nối: " . $e->getMessage() . ". Chuyển sang key tiếp theo.");
+                continue;
+            }
 
             if ($response->successful()) {
                 // Lưu lại vị trí Key đang hoạt động tốt để lần gọi kế tiếp dùng ngay lập tức
@@ -450,14 +581,33 @@ class ChatbotController extends Controller
             throw new \Exception("Lỗi từ Gemini: " . $response->body());
         }
 
-        throw new \Exception("Tất cả {$totalKeys} GEMINI_API_KEY đều đã hết hạn ngạch hoặc bị chặn!");
+        throw new \Exception("Tất cả {$totalKeys} GEMINI_API_KEY đều đã hết hạn ngạch hoặc máy chủ Gemini đang quá tải!");
     }
 
     private function cleanClusterKeyword(?string $tenCumSan): string
     {
         if (empty($tenCumSan)) return '';
-        $cleaned = preg_replace('/^(cụm\s+sân\s+bóng|cụm\s+sân|sân\s+bóng|cơ\s+sở)\s+/iu', '', trim($tenCumSan));
+        $cleaned = preg_replace('/^(cụm\s+sân\s+bóng|cụm\s+sân|sân\s+bóng|cơ\s+sở|chi\s+nhánh|sân)\s+/iu', '', trim($tenCumSan));
         return trim($cleaned ?: $tenCumSan);
+    }
+
+    private function timeToMinutes(?string $timeStr, bool $isEnd = false): int
+    {
+        if (empty($timeStr)) return 0;
+        $parts = explode(':', substr(trim($timeStr), 0, 5));
+        $h = (int) ($parts[0] ?? 0);
+        $m = (int) ($parts[1] ?? 0);
+        $mins = $h * 60 + $m;
+        return ($isEnd && $mins === 0) ? 1440 : $mins;
+    }
+
+    private function isSlotWithinOperatingHours(?string $slotStart, ?string $slotEnd, ?string $openTime, ?string $closeTime): bool
+    {
+        $s = $this->timeToMinutes($slotStart, false);
+        $e = $this->timeToMinutes($slotEnd, true);
+        $open = $this->timeToMinutes($openTime, false);
+        $close = $this->timeToMinutes($closeTime, true);
+        return $s >= $open && $e <= $close && $s < $e;
     }
 
     // Hàm dùng chung để bóc tách danh sách giờ & khoảng giờ (VD: "17h đến 20h", ["17:00", "18:00"]) và bắt lỗi giờ lẻ (:30)
@@ -829,12 +979,12 @@ class ChatbotController extends Controller
         ];
     }
 
-    private function thucHienKiemTraLichTrong($tenCumSan, $tenSanBong = null, $ngayDa = '', $danhSachGio = [], $gioDa = null, $tenLoaiSan = null)
+    private function thucHienKiemTraLichTrong($tenCumSan = null, $tenSanBong = null, $ngayDa = '', $danhSachGio = [], $gioDa = null, $tenLoaiSan = null, $tenPhuong = null)
     {
-        if (empty($tenCumSan) || empty($ngayDa)) {
+        if (empty($ngayDa)) {
             return [
                 'trang_thai' => 'loi',
-                'thong_bao'  => 'Cần cung cấp tên cụm sân và ngày đá để kiểm tra lịch trống.'
+                'thong_bao'  => 'Cần cung cấp ngày đá (YYYY-MM-DD) để kiểm tra lịch trống.'
             ];
         }
 
@@ -846,15 +996,21 @@ class ChatbotController extends Controller
             ];
         }
 
+        // Bỏ qua nếu AI truyền chung chung "Đà Nẵng" vào ten_cum_san
         $cleanCum = $this->cleanClusterKeyword($tenCumSan);
+        if (preg_match('/^(đà\s*nẵng|da\s*nang|toàn\s*hệ\s*thống|tất\s*cả)$/iu', $cleanCum)) {
+            $cleanCum = '';
+        }
 
-        // Nếu AI vô tình truyền "Sân 5", "Sân 7", "Sân 11" hoặc "sân nào cũng được" vào ô $tenSanBong
+        $cleanPhuong = '';
+        if (!empty($tenPhuong)) {
+            $cleanPhuong = trim(preg_replace('/^(phường|xã|quận|khu\s+vực)\s+/iu', '', trim($tenPhuong)));
+        }
+
         if (!empty($tenSanBong)) {
             $trimSan = trim((string) $tenSanBong);
             if (preg_match('/^(?:loại\s*)?sân\s*(5|7|11)(?:\s*người)?$/iu', $trimSan, $mLoaiFromSan)) {
-                if (empty($tenLoaiSan)) {
-                    $tenLoaiSan = $mLoaiFromSan[1];
-                }
+                if (empty($tenLoaiSan)) $tenLoaiSan = $mLoaiFromSan[1];
                 $tenSanBong = null;
             } elseif (preg_match('/(nào\s*cũng\s*được|tất\s*cả|bất\s*kỳ|sân\s*nào)/iu', $trimSan)) {
                 $tenSanBong = null;
@@ -862,24 +1018,37 @@ class ChatbotController extends Controller
         }
 
         $query = SanBong::join('CumSan', 'SanBong.MaCumSan', '=', 'CumSan.MaCumSan')
+            ->join('Phuong', 'CumSan.MaPhuong', '=', 'Phuong.MaPhuong')
             ->join('LoaiSan', 'SanBong.MaLoaiSan', '=', 'LoaiSan.MaLoaiSan')
-            ->where('CumSan.TenCumSan', 'LIKE', '%' . ($cleanCum ?: trim($tenCumSan)) . '%')
             ->where('CumSan.TrangThai', 'HoatDong')
+            ->where('SanBong.TrangThai', 'HoatDong')
             ->select(
                 'SanBong.MaSanBong',
                 'SanBong.MaLoaiSan',
                 'SanBong.TenSan',
-                'SanBong.TrangThai as TrangThaiSan',
                 'LoaiSan.TenLoaiSan',
                 'CumSan.MaCumSan',
                 'CumSan.TenCumSan',
+                'CumSan.DiaChi',
                 'CumSan.GioMoCua',
-                'CumSan.GioDongCua'
+                'CumSan.GioDongCua',
+                'Phuong.TenPhuong'
             )
+            ->orderBy('CumSan.TenCumSan', 'asc')
             ->orderBy('LoaiSan.TenLoaiSan', 'asc')
             ->orderBy('SanBong.TenSan', 'asc');
 
-        // Lọc theo Loại sân (nếu khách có yêu cầu Sân 5, Sân 7, Sân 11)
+        if ($cleanCum !== '') {
+            $query->where('CumSan.TenCumSan', 'LIKE', '%' . $cleanCum . '%');
+        }
+
+        if ($cleanPhuong !== '') {
+            $query->where(function ($q) use ($cleanPhuong) {
+                $q->where('Phuong.TenPhuong', 'LIKE', '%' . $cleanPhuong . '%')
+                  ->orWhere('CumSan.DiaChi', 'LIKE', '%' . $cleanPhuong . '%');
+            });
+        }
+
         if (!empty($tenLoaiSan)) {
             if (preg_match('/(\d+)/', (string) $tenLoaiSan, $mLoai)) {
                 $query->where('LoaiSan.TenLoaiSan', 'LIKE', '%' . $mLoai[1] . '%');
@@ -888,7 +1057,6 @@ class ChatbotController extends Controller
             }
         }
 
-        // Lọc theo Sân con cụ thể (nếu khách chỉ định rõ Sân 1, Sân 2...)
         if (!empty($tenSanBong)) {
             $query->where('SanBong.TenSan', 'LIKE', '%' . trim((string) $tenSanBong) . '%');
         }
@@ -896,34 +1064,31 @@ class ChatbotController extends Controller
         $danhSachSan = $query->get();
 
         if ($danhSachSan->isEmpty()) {
-            $moTaTim = !empty($tenSanBong)
-                ? "sân '{$tenSanBong}'"
-                : (!empty($tenLoaiSan) ? "loại '{$tenLoaiSan}'" : "sân bóng");
             return [
                 'trang_thai' => 'khong_tim_thay_san',
-                'thong_bao'  => "Không tìm thấy {$moTaTim} nào tại cụm sân '{$tenCumSan}'."
+                'thong_bao'  => 'Không tìm thấy sân bóng nào phù hợp với khu vực / cụm sân / loại sân bạn yêu cầu.'
             ];
         }
 
-        $firstSan = $danhSachSan->first();
         $ngayDaFormat = date('Y-m-d', strtotime($ngayDa));
         $ngayHienThi = date('d/m/Y', strtotime($ngayDaFormat));
         $requestedHours = $parsed['hours'];
 
-        // Lấy toàn bộ bảng giá của cụm sân này
-        $bangGiaRows = GiaTien::where('MaCumSan', $firstSan->MaCumSan)
-            ->where('SoTien', '>', 0)
-            ->get(['MaLoaiSan', 'MaKhungGio', 'SoTien']);
+        $maCumSanIds = $danhSachSan->pluck('MaCumSan')->unique()->toArray();
+        $maSanIds = $danhSachSan->pluck('MaSanBong')->toArray();
 
-        $bangGiaTheoLoai = [];
+        // Nạp bảng giá của tất cả cụm sân liên quan
+        $bangGiaRows = GiaTien::whereIn('MaCumSan', $maCumSanIds)
+            ->where('SoTien', '>', 0)
+            ->get(['MaCumSan', 'MaLoaiSan', 'MaKhungGio', 'SoTien']);
+
+        $bangGiaMapAll = [];
         foreach ($bangGiaRows as $row) {
-            $bangGiaTheoLoai[$row->MaLoaiSan][$row->MaKhungGio] = $row->SoTien;
+            $bangGiaMapAll[$row->MaCumSan][$row->MaLoaiSan][$row->MaKhungGio] = $row->SoTien;
         }
 
         $danhSachKhungGio = KhungGio::orderBy('GioBatDau', 'asc')->get();
 
-        // Lấy danh sách các ca đã đặt của tất cả các sân con đang xét trong ngày đó
-        $maSanIds = $danhSachSan->pluck('MaSanBong')->toArray();
         $daDatRows = DatSan::whereIn('MaSanBong', $maSanIds)
             ->where('NgayDa', $ngayDaFormat)
             ->where('TrangThai', '!=', 'DaHuy')
@@ -934,76 +1099,82 @@ class ChatbotController extends Controller
             $daDatTheoSan[$r->MaSanBong][] = $r->MaKhungGio;
         }
 
-        $ketQuaTheoTungSan = [];
+        $isMultiCluster = count($maCumSanIds) > 1;
+        $ketQuaTheoCum = [];
 
-        foreach ($danhSachSan as $sanBong) {
-            if ($sanBong->TrangThaiSan === 'BaoTri') {
-                $ketQuaTheoTungSan[] = [
-                    'ten_san'       => $sanBong->TenSan,
-                    'loai_san'      => $sanBong->TenLoaiSan,
-                    'trang_thai'    => 'Đang bảo trì (Tạm ngưng nhận lịch)',
-                    'chi_tiet_lich' => []
-                ];
-                continue;
-            }
+        foreach ($danhSachSan->groupBy('MaCumSan') as $maCS => $sansTrongCum) {
+            $first = $sansTrongCum->first();
+            $dsSanOutput = [];
 
-            $bangGiaMap = $bangGiaTheoLoai[$sanBong->MaLoaiSan] ?? [];
-            $daDatKhungGioIds = $daDatTheoSan[$sanBong->MaSanBong] ?? [];
-            $ketQuaLich = [];
+            foreach ($sansTrongCum as $sanBong) {
+                $bangGiaMap = $bangGiaMapAll[$maCS][$sanBong->MaLoaiSan] ?? [];
+                $daDatKhungGioIds = $daDatTheoSan[$sanBong->MaSanBong] ?? [];
+                $ketQuaLich = [];
 
-            foreach ($danhSachKhungGio as $kg) {
-                if ($kg->GioBatDau < $sanBong->GioMoCua || $kg->GioKetThuc > $sanBong->GioDongCua) {
-                    continue;
-                }
-                if (!isset($bangGiaMap[$kg->MaKhungGio])) {
-                    continue;
-                }
-
-                if (!empty($requestedHours)) {
-                    $hourKg = (int) date('H', strtotime($kg->GioBatDau));
-                    if (!in_array($hourKg, $requestedHours)) {
+                foreach ($danhSachKhungGio as $kg) {
+                    if (!$this->isSlotWithinOperatingHours($kg->GioBatDau, $kg->GioKetThuc, $sanBong->GioMoCua, $sanBong->GioDongCua)) {
                         continue;
+                    }
+                    if (!isset($bangGiaMap[$kg->MaKhungGio])) {
+                        continue;
+                    }
+                    if (!empty($requestedHours)) {
+                        $hourKg = (int) date('H', strtotime($kg->GioBatDau));
+                        if (!in_array($hourKg, $requestedHours)) continue;
+                    }
+
+                    $gioStr = substr($kg->GioBatDau, 0, 5) . ' - ' . substr($kg->GioKetThuc, 0, 5);
+                    $giaStr = number_format($bangGiaMap[$kg->MaKhungGio], 0, ',', '.') . 'đ';
+                    $isBooked = in_array($kg->MaKhungGio, $daDatKhungGioIds);
+                    $isPast = strtotime($ngayDaFormat . ' ' . $kg->GioBatDau) <= time();
+
+                    // Khi quét nhiều cụm sân mà khách không chọn giờ cụ thể -> chỉ liệt kê các giờ CÒN TRỐNG để tránh quá dài
+                    if ($isMultiCluster && empty($requestedHours) && ($isPast || $isBooked)) {
+                        continue;
+                    }
+
+                    if ($isPast) {
+                        $ketQuaLich[$gioStr] = 'Đã qua giờ';
+                    } elseif ($isBooked) {
+                        $ketQuaLich[$gioStr] = 'Đã có người đặt';
+                    } else {
+                        $ketQuaLich[$gioStr] = "CÒN TRỐNG ({$giaStr})";
                     }
                 }
 
-                $gioStr = substr($kg->GioBatDau, 0, 5) . ' - ' . substr($kg->GioKetThuc, 0, 5);
-                $giaStr = number_format($bangGiaMap[$kg->MaKhungGio], 0, ',', '.') . 'đ';
-                $isBooked = in_array($kg->MaKhungGio, $daDatKhungGioIds);
-                $isPast = strtotime($ngayDaFormat . ' ' . $kg->GioBatDau) <= time();
-
-                if ($isPast) {
-                    $trangThai = "Đã qua giờ (KHÔNG ĐẶT ĐƯỢC)";
-                } elseif ($isBooked) {
-                    $trangThai = "Đã có người đặt (KHÔNG TRỐNG)";
-                } else {
-                    $trangThai = "CÒN TRỐNG (Giá: {$giaStr} - CÓ THỂ ĐẶT)";
+                if (!empty($ketQuaLich)) {
+                    $dsSanOutput[] = [
+                        'ten_san'       => $sanBong->TenSan,
+                        'loai_san'      => $sanBong->TenLoaiSan,
+                        'chi_tiet_lich' => $ketQuaLich
+                    ];
                 }
-
-                $ketQuaLich[$gioStr] = $trangThai;
             }
 
-            $ketQuaTheoTungSan[] = [
-                'ten_san'       => $sanBong->TenSan,
-                'loai_san'      => $sanBong->TenLoaiSan,
-                'chi_tiet_lich' => $ketQuaLich
-            ];
+            if (!empty($dsSanOutput)) {
+                $ketQuaTheoCum[] = [
+                    'cum_san'      => $first->TenCumSan,
+                    'khu_vuc'      => $first->TenPhuong,
+                    'dia_chi'      => $first->DiaChi,
+                    'gio_hoat_dong'=> substr($first->GioMoCua, 0, 5) . ' - ' . substr($first->GioDongCua, 0, 5),
+                    'danh_sach_san'=> $dsSanOutput
+                ];
+            }
         }
 
-        $coKhungGioHopLe = collect($ketQuaTheoTungSan)->some(fn($s) => !empty($s['chi_tiet_lich']));
-        if (!$coKhungGioHopLe) {
+        if (empty($ketQuaTheoCum)) {
             return [
-                'trang_thai' => 'loi_khung_gio',
-                'thong_bao'  => "Khung giờ yêu cầu nằm ngoài giờ hoạt động (" . substr($firstSan->GioMoCua, 0, 5) . " - " . substr($firstSan->GioDongCua, 0, 5) . ") hoặc chưa mở kinh doanh."
+                'trang_thai' => 'khong_con_lich',
+                'thong_bao'  => "Không tìm thấy khung giờ trống phù hợp vào ngày {$ngayHienThi}."
             ];
         }
 
         return [
-            'trang_thai'              => 'thanh_cong',
-            'cum_san'                 => $firstSan->TenCumSan,
-            'ngay_kiem_tra'           => $ngayHienThi,
-            'tong_so_san_kiem_tra'    => count($ketQuaTheoTungSan),
-            'danh_sach_san_va_lich'   => $ketQuaTheoTungSan,
-            'goi_y_phan_hoi_cho_bot'  => 'Hãy liệt kê rõ từng sân (Tên sân + Loại sân + Tình trạng Còn trống hay Đã đặt + Giá tiền) và hỏi khách muốn chọn đặt sân nào để thêm vào giỏ hàng.'
+            'trang_thai'             => 'thanh_cong',
+            'ngay_kiem_tra'          => $ngayHienThi,
+            'tong_so_cum_san_tim_thay'=> count($ketQuaTheoCum),
+            'ket_qua_theo_cum_san'   => $ketQuaTheoCum,
+            'goi_y_phan_hoi_cho_bot' => 'Trình bày rõ theo từng Cụm sân (kèm Phường/Địa chỉ), tên sân, loại sân, giờ trống và giá tiền để khách dễ chọn đặt.'
         ];
     }
 
@@ -1120,14 +1291,11 @@ class ChatbotController extends Controller
         ];
     }
 
-    // ĐÃ SỬA LỖI: Lấy MaHoaDonDatSan thông qua leftJoin bảng trung gian ChiTietHoaDon (vì bảng DatSan không có cột MaHoaDonDatSan)
-    private function thucHienTraCuuLichSuDatSan($maNguoiDung)
+    private function thucHienTraCuuLichSuDatSan($maNguoiDung, $trangThai = 'SapToi', $tuNgay = null, $denNgay = null)
     {
         $homNay = date('Y-m-d');
 
-        $danhSach = DatSan::where('DatSan.MaNguoiDung', $maNguoiDung)
-            ->where('DatSan.NgayDa', '>=', $homNay)
-            ->where('DatSan.TrangThai', 'DaCoc')
+        $query = DatSan::where('DatSan.MaNguoiDung', $maNguoiDung)
             ->join('SanBong', 'DatSan.MaSanBong', '=', 'SanBong.MaSanBong')
             ->join('CumSan', 'SanBong.MaCumSan', '=', 'CumSan.MaCumSan')
             ->join('KhungGio', 'DatSan.MaKhungGio', '=', 'KhungGio.MaKhungGio')
@@ -1143,25 +1311,50 @@ class ChatbotController extends Controller
                 'DatSan.NgayDa',
                 'DatSan.TongTien',
                 'DatSan.TienCoc',
+                'DatSan.TrangThai',
                 'DatSan.MaGiaiDau',
                 'GiaiDau.TenGiaiDau'
-            ])
-            ->orderBy('DatSan.NgayDa', 'asc')
-            ->orderBy('KhungGio.GioBatDau', 'asc')
-            ->limit(10)
-            ->get();
+            ]);
+
+        if ($trangThai === 'SapToi') {
+            $query->where('DatSan.NgayDa', '>=', $homNay)
+                  ->where('DatSan.TrangThai', 'DaCoc')
+                  ->orderBy('DatSan.NgayDa', 'asc')
+                  ->orderBy('KhungGio.GioBatDau', 'asc');
+        } else {
+            if (in_array($trangThai, ['DaCoc', 'HoanThanh', 'DaHuy', 'KhongDen'])) {
+                $query->where('DatSan.TrangThai', $trangThai);
+            }
+            if (!empty($tuNgay)) {
+                $query->whereDate('DatSan.NgayDa', '>=', date('Y-m-d', strtotime($tuNgay)));
+            }
+            if (!empty($denNgay)) {
+                $query->whereDate('DatSan.NgayDa', '<=', date('Y-m-d', strtotime($denNgay)));
+            }
+            $query->orderBy('DatSan.NgayDa', 'desc')
+                  ->orderBy('KhungGio.GioBatDau', 'desc');
+        }
+
+        $danhSach = $query->limit(15)->get();
 
         if ($danhSach->isEmpty()) {
             return [
                 'trang_thai' => 'trong',
-                'thong_bao'  => 'Hiện tại bạn không có lịch đặt sân nào sắp tới đang ở trạng thái Đã cọc.'
+                'thong_bao'  => 'Không tìm thấy lịch đặt sân nào phù hợp với điều kiện tra cứu của bạn.'
             ];
         }
 
+        $statusMap = [
+            'DaCoc'     => 'Đã đặt cọc (Chờ thi đấu)',
+            'HoanThanh' => 'Đã hoàn thành',
+            'DaHuy'     => 'Đã hủy',
+            'KhongDen'  => 'Không đến'
+        ];
+
         return [
-            'trang_thai'           => 'thanh_cong',
-            'tong_so_lich_sap_toi' => $danhSach->count(),
-            'du_lieu'              => $danhSach->map(function ($item) {
+            'trang_thai'      => 'thanh_cong',
+            'tong_so_ket_qua' => $danhSach->count(),
+            'du_lieu'         => $danhSach->map(function ($item) use ($statusMap) {
                 $maVe = $item->MaGiaiDau ? "#GD-{$item->MaGiaiDau}" : "#PT-{$item->MaDatSan}";
                 $loaiHinhDa = is_null($item->MaGiaiDau)
                     ? 'Đá phong trào'
@@ -1177,7 +1370,7 @@ class ChatbotController extends Controller
                     'loai_hinh'   => $loaiHinhDa,
                     'don_gia_san' => number_format($item->TongTien, 0, ',', '.') . ' VNĐ',
                     'tien_da_coc' => number_format($item->TienCoc, 0, ',', '.') . ' VNĐ',
-                    'trang_thai'  => 'Đã đặt cọc (Chờ thi đấu)'
+                    'trang_thai'  => $statusMap[$item->TrangThai] ?? $item->TrangThai
                 ];
             })->toArray()
         ];
@@ -1278,7 +1471,7 @@ class ChatbotController extends Controller
             ];
         }
 
-        $cleanCum = trim(str_ireplace(['cụm sân', 'sân bóng'], '', $tenCumSan));
+        $cleanCum = $this->cleanClusterKeyword($tenCumSan);
 
         $sanBong = SanBong::join('CumSan', 'SanBong.MaCumSan', '=', 'CumSan.MaCumSan')
             ->where('CumSan.TenCumSan', 'LIKE', '%' . ($cleanCum ?: trim($tenCumSan)) . '%')
@@ -1314,7 +1507,7 @@ class ChatbotController extends Controller
             $gioBatDau = "{$hour}:00:00";
 
             $khungGio = KhungGio::where('GioBatDau', $gioBatDau)->first();
-            if (!$khungGio || $khungGio->GioBatDau < $sanBong->GioMoCua || $khungGio->GioKetThuc > $sanBong->GioDongCua) {
+            if (!$khungGio || !$this->isSlotWithinOperatingHours($khungGio->GioBatDau, $khungGio->GioKetThuc, $sanBong->GioMoCua, $sanBong->GioDongCua)) {
                 $thongBaoKetQua[] = "Khung giờ {$hour}:00 nằm ngoài giờ hoạt động của cụm sân.";
                 continue;
             }
@@ -1401,6 +1594,467 @@ class ChatbotController extends Controller
             'client_action' => [
                 'type'    => 'ADD_TO_CART',
                 'payload' => $newSlots
+            ]
+        ];
+    }
+
+    // MỤC 2: DỰ BÁO THỜI TIẾT 7 NGÀY TỚI (OPEN-METEO THEO TỌA ĐỘ CỤM SÂN / ĐÀ NẴNG)
+    private function thucHienTraCuuThoiTiet7Ngay($tenCumSan = null, $ngayDa = null, $gioDa = null)
+    {
+        $lat = 16.0544;
+        $lon = 108.2022;
+        $tenDiaDiem = 'TP. Đà Nẵng';
+
+        if (!empty($tenCumSan)) {
+            $cleanCum = $this->cleanClusterKeyword($tenCumSan);
+            $cs = CumSan::where('TenCumSan', 'LIKE', '%' . ($cleanCum ?: trim($tenCumSan)) . '%')
+                ->where('TrangThai', 'HoatDong')
+                ->first();
+            if ($cs) {
+                $tenDiaDiem = $cs->TenCumSan;
+                if (!empty($cs->ViDo) && !empty($cs->KinhDo)) {
+                    $lat = (float) $cs->ViDo;
+                    $lon = (float) $cs->KinhDo;
+                }
+            }
+        }
+
+        $cacheKey = 'chatbot_weather_' . md5("{$lat}_{$lon}");
+        $weatherJson = Cache::remember($cacheKey, now()->addMinutes(30), function () use ($lat, $lon) {
+            $res = Http::withoutVerifying()->timeout(10)->get('https://api.open-meteo.com/v1/forecast', [
+                'latitude'      => $lat,
+                'longitude'     => $lon,
+                'hourly'        => 'temperature_2m,precipitation_probability,precipitation,weathercode',
+                'timezone'      => 'Asia/Bangkok',
+                'forecast_days' => 7
+            ]);
+            return $res->successful() ? $res->json() : null;
+        });
+
+        if (!$weatherJson || empty($weatherJson['hourly']['time'])) {
+            return [
+                'trang_thai' => 'loi',
+                'thong_bao'  => 'Hiện không thể kết nối dịch vụ dự báo thời tiết, bạn vui lòng thử lại sau.'
+            ];
+        }
+
+        $describeWmo = function ($code) {
+            if ($code === 0) return 'Trời quang, nắng đẹp';
+            if (in_array($code, [1, 2, 3])) return 'Có mây';
+            if (in_array($code, [45, 48])) return 'Sương mù nhẹ';
+            if (in_array($code, [51, 53, 55, 61, 80])) return 'Mưa nhẹ / mưa rào nhẹ';
+            if (in_array($code, [63, 65, 81, 82])) return 'Mưa vừa đến mưa to';
+            if ($code >= 95) return 'Mưa rào và giông bão';
+            return 'Nhiều mây';
+        };
+
+        $times = $weatherJson['hourly']['time'];
+        $temps = $weatherJson['hourly']['temperature_2m'];
+        $probs = $weatherJson['hourly']['precipitation_probability'];
+        $rains = $weatherJson['hourly']['precipitation'];
+        $codes = $weatherJson['hourly']['weathercode'];
+
+        // Nếu khách hỏi 1 ngày cụ thể
+        if (!empty($ngayDa)) {
+            $targetYmd = date('Y-m-d', strtotime($ngayDa));
+            $targetHour = null;
+            if (!empty($gioDa) && preg_match('/(\d{1,2})/', (string) $gioDa, $mH)) {
+                $targetHour = str_pad($mH[1], 2, '0', STR_PAD_LEFT);
+            }
+
+            $chiTietGio = [];
+            foreach ($times as $idx => $tStr) {
+                if (substr($tStr, 0, 10) !== $targetYmd) continue;
+                $hh = substr($tStr, 11, 2);
+                if ($targetHour !== null && $hh !== $targetHour) continue;
+                // Nếu không chỉ định giờ cụ thể, lấy các khung giờ đá sân phổ biến (06:00 -> 22:00)
+                if ($targetHour === null && ((int) $hh < 6 || (int) $hh > 22)) continue;
+
+                $chiTietGio[] = [
+                    'gio'          => $hh . ':00',
+                    'nhiet_do'     => ($temps[$idx] ?? '--') . '°C',
+                    'xac_suat_mua' => ($probs[$idx] ?? 0) . '%',
+                    'luong_mua'    => ($rains[$idx] ?? 0) . ' mm',
+                    'thoi_tiet'    => $describeWmo((int) ($codes[$idx] ?? 0))
+                ];
+            }
+
+            if (empty($chiTietGio)) {
+                return [
+                    'trang_thai' => 'ngoai_pham_vi',
+                    'thong_bao'  => 'Hệ thống chỉ hỗ trợ dự báo thời tiết trong phạm vi 7 ngày tính từ hôm nay.'
+                ];
+            }
+
+            return [
+                'trang_thai'  => 'thanh_cong',
+                'dia_diem'    => $tenDiaDiem,
+                'ngay'        => date('d/m/Y', strtotime($targetYmd)),
+                'du_bao_gio'  => $chiTietGio
+            ];
+        }
+
+        // Nếu khách hỏi chung 7 ngày tới -> Tóm tắt từng ngày (nhiệt độ min/max, xác suất mưa cao nhất khung 06h-22h)
+        $byDay = [];
+        foreach ($times as $idx => $tStr) {
+            $ymd = substr($tStr, 0, 10);
+            $hh = (int) substr($tStr, 11, 2);
+            if ($hh < 6 || $hh > 22) continue;
+
+            if (!isset($byDay[$ymd])) {
+                $byDay[$ymd] = [
+                    'ngay'             => date('d/m/Y', strtotime($ymd)),
+                    'min_temp'         => $temps[$idx],
+                    'max_temp'         => $temps[$idx],
+                    'max_rain_prob'    => (int) ($probs[$idx] ?? 0),
+                    'total_rain_mm'    => 0,
+                    'max_code'         => (int) ($codes[$idx] ?? 0)
+                ];
+            }
+            $byDay[$ymd]['min_temp'] = min($byDay[$ymd]['min_temp'], $temps[$idx]);
+            $byDay[$ymd]['max_temp'] = max($byDay[$ymd]['max_temp'], $temps[$idx]);
+            $byDay[$ymd]['max_rain_prob'] = max($byDay[$ymd]['max_rain_prob'], (int) ($probs[$idx] ?? 0));
+            $byDay[$ymd]['total_rain_mm'] += (float) ($rains[$idx] ?? 0);
+            $byDay[$ymd]['max_code'] = max($byDay[$ymd]['max_code'], (int) ($codes[$idx] ?? 0));
+        }
+
+        return [
+            'trang_thai'     => 'thanh_cong',
+            'dia_diem'       => $tenDiaDiem,
+            'du_bao_7_ngay'  => array_values(array_map(function ($d) use ($describeWmo) {
+                return [
+                    'ngay'             => $d['ngay'],
+                    'nhiet_do'         => round($d['min_temp']) . '°C - ' . round($d['max_temp']) . '°C',
+                    'xac_suat_mua_max' => $d['max_rain_prob'] . '%',
+                    'luong_mua_du_kien'=> round($d['total_rain_mm'], 1) . ' mm',
+                    'nhan_dinh'        => $describeWmo($d['max_code'])
+                ];
+            }, $byDay))
+        ];
+    }
+
+    // MỤC 4: TRA CỨU YÊU CẦU HỦY SÂN GẤP CỦA KHÁCH HÀNG
+    private function thucHienTraCuuYeuCauHuyGap($maNguoiDung)
+    {
+        $list = YeuCauHuyGap::where('YeuCauHuyGap.MaNguoiDung', $maNguoiDung)
+            ->join('DatSan', 'YeuCauHuyGap.MaDatSan', '=', 'DatSan.MaDatSan')
+            ->join('SanBong', 'DatSan.MaSanBong', '=', 'SanBong.MaSanBong')
+            ->join('CumSan', 'SanBong.MaCumSan', '=', 'CumSan.MaCumSan')
+            ->join('KhungGio', 'DatSan.MaKhungGio', '=', 'KhungGio.MaKhungGio')
+            ->orderBy('YeuCauHuyGap.NgayTao', 'desc')
+            ->limit(10)
+            ->get([
+                'YeuCauHuyGap.MaYeuCauHuyGap',
+                'YeuCauHuyGap.NoiDung',
+                'YeuCauHuyGap.TrangThai',
+                'YeuCauHuyGap.LyDoHuy',
+                'YeuCauHuyGap.NgayTao',
+                'YeuCauHuyGap.NgayDuyet',
+                'DatSan.MaDatSan',
+                'DatSan.NgayDa',
+                'DatSan.TienCoc',
+                'SanBong.TenSan',
+                'CumSan.TenCumSan',
+                'KhungGio.GioBatDau',
+                'KhungGio.GioKetThuc'
+            ]);
+
+        if ($list->isEmpty()) {
+            return [
+                'trang_thai' => 'trong',
+                'thong_bao'  => 'Bạn hiện chưa gửi yêu cầu hủy sân gấp nào.'
+            ];
+        }
+
+        $statusMap = [
+            'ChoDuyet' => 'Đang chờ Quản lý sân duyệt',
+            'DaDuyet'  => 'Đã duyệt (Đã hủy sân & hoàn tiền cọc về ví)',
+            'TuChoi'   => 'Bị từ chối (Lịch đặt vẫn giữ nguyên)'
+        ];
+
+        return [
+            'trang_thai' => 'thanh_cong',
+            'tong_so'    => $list->count(),
+            'du_lieu'    => $list->map(function ($item) use ($statusMap) {
+                return [
+                    'ma_yeu_cau'    => '#' . $item->MaYeuCauHuyGap,
+                    'ma_ve'         => '#PT-' . $item->MaDatSan,
+                    'san_bong'      => "{$item->TenSan} - {$item->TenCumSan}",
+                    'thoi_gian_da'  => substr($item->GioBatDau, 0, 5) . ' - ' . substr($item->GioKetThuc, 0, 5) . ' ngày ' . date('d/m/Y', strtotime($item->NgayDa)),
+                    'tien_coc'      => number_format($item->TienCoc, 0, ',', '.') . ' VNĐ',
+                    'ly_do_khach'   => $item->NoiDung,
+                    'trang_thai'    => $statusMap[$item->TrangThai] ?? $item->TrangThai,
+                    'ly_do_tu_choi' => $item->TrangThai === 'TuChoi' ? ($item->LyDoHuy ?: 'Không có ghi chú') : null,
+                    'ngay_gui'      => $item->NgayTao ? date('d/m/Y H:i', strtotime($item->NgayTao)) : null,
+                    'ngay_xu_ly'    => $item->NgayDuyet ? date('d/m/Y H:i', strtotime($item->NgayDuyet)) : null
+                ];
+            })->toArray()
+        ];
+    }
+
+    // MỤC 5: TRA CỨU CHI TIẾT HÓA ĐƠN ĐẶT SÂN
+    private function thucHienTraCuuHoaDonDatSan($maNguoiDung, $maHoaDon = null)
+    {
+        $query = HoaDonDatSan::with(['datSans.sanBong.cumSan', 'datSans.khungGio', 'khuyenMai'])
+            ->where('MaNguoiDung', $maNguoiDung)
+            ->orderBy('NgayTao', 'desc');
+
+        if (!empty($maHoaDon)) {
+            $cleanMa = ltrim(trim((string) $maHoaDon), '#');
+            $query->where('MaHoaDonDatSan', 'LIKE', '%' . $cleanMa . '%');
+        }
+
+        $hoaDons = $query->limit(5)->get();
+
+        if ($hoaDons->isEmpty()) {
+            return [
+                'trang_thai' => 'trong',
+                'thong_bao'  => !empty($maHoaDon)
+                    ? "Không tìm thấy hóa đơn '{$maHoaDon}' thuộc tài khoản của bạn."
+                    : 'Bạn hiện chưa có hóa đơn đặt sân nào.'
+            ];
+        }
+
+        $statusMap = [
+            'DaCoc'     => 'Đã đặt cọc',
+            'HoanThanh' => 'Đã hoàn thành (Tất toán 100%)',
+            'DaHuy'     => 'Đã hủy',
+            'KhongDen'  => 'Không đến'
+        ];
+
+        return [
+            'trang_thai' => 'thanh_cong',
+            'tong_so'    => $hoaDons->count(),
+            'du_lieu'    => $hoaDons->map(function ($hd) use ($statusMap) {
+                $tongHD = (float) ($hd->TongTien ?? $hd->TongTienSan ?? 0);
+                $tienCoc = (float) ($hd->TienDaCoc ?? 0);
+                $conPhaiThu = in_array($hd->TrangThai, ['HoanThanh', 'DaHuy', 'KhongDen'])
+                    ? 0
+                    : max(0, $tongHD - $tienCoc);
+
+                $cacTran = ($hd->datSans ?? collect([]))->map(function ($ds) {
+                    $gio = $ds->khungGio
+                        ? substr($ds->khungGio->GioBatDau, 0, 5) . ' - ' . substr($ds->khungGio->GioKetThuc, 0, 5)
+                        : '';
+                    return [
+                        'san'        => ($ds->sanBong?->TenSan ?? 'Sân') . ' - ' . ($ds->sanBong?->cumSan?->TenCumSan ?? ''),
+                        'ngay_gio'   => $gio . ' (' . date('d/m/Y', strtotime($ds->NgayDa)) . ')',
+                        'trang_thai' => $ds->TrangThai
+                    ];
+                })->toArray();
+
+                return [
+                    'ma_hoa_don'     => '#' . $hd->MaHoaDonDatSan,
+                    'ngay_lap'       => $hd->NgayTao ? date('d/m/Y H:i', strtotime($hd->NgayTao)) : '',
+                    'trang_thai'     => $statusMap[$hd->TrangThai] ?? $hd->TrangThai,
+                    'khuyen_mai'     => $hd->khuyenMai ? "{$hd->khuyenMai->TenKhuyenMai} (#{$hd->khuyenMai->MaKhuyenMai})" : 'Không áp dụng',
+                    'tong_hoa_don'   => number_format($tongHD, 0, ',', '.') . ' VNĐ (Đã gồm VAT 8% & KM nếu có)',
+                    'tien_da_coc'    => number_format($tienCoc, 0, ',', '.') . ' VNĐ',
+                    'con_thu_tai_san'=> number_format($conPhaiThu, 0, ',', '.') . ' VNĐ',
+                    'chi_tiet_tran'  => $cacTran
+                ];
+            })->toArray()
+        ];
+    }
+
+    // MỤC 6: TRA CỨU THÔNG TIN HỒ SƠ CÁ NHÂN & TÀI KHOẢN NGÂN HÀNG
+    private function thucHienTraCuuThongTinCaNhan(NguoiDung $user)
+    {
+        $hasBank = !empty($user->TenNganHang) && !empty($user->STKNganHang) && !empty($user->TenTaiKhoan);
+
+        return [
+            'trang_thai'            => 'thanh_cong',
+            'ma_nguoi_dung'         => '#' . $user->MaNguoiDung,
+            'ho_ten'                => $user->HoTen,
+            'so_dien_thoai'         => $user->SoDienThoai ?: 'Chưa cập nhật',
+            'email'                 => $user->Email ?: 'Chưa cập nhật',
+            'vneid'                 => $user->Vneid ?: 'Chưa cập nhật',
+            'so_du_vi'              => number_format($user->SoDuVi ?? 0, 0, ',', '.') . ' VNĐ',
+            'da_lien_ket_ngan_hang' => $hasBank,
+            'thong_tin_ngan_hang'   => $hasBank
+                ? "{$user->TenNganHang} - STK: {$user->STKNganHang} - Chủ TK: {$user->TenTaiKhoan}"
+                : 'Chưa liên kết đầy đủ tài khoản ngân hàng (Bạn có thể bổ sung tại mục Trang cá nhân).'
+        ];
+    }
+
+    private function thucHienXemGioHang(array $gioHang): array
+    {
+        if (empty($gioHang)) {
+            return [
+                'trang_thai' => 'gio_hang_trong',
+                'thong_bao'  => 'Giỏ hàng của bạn hiện đang trống, chưa có lịch đặt sân nào.'
+            ];
+        }
+
+        $tongTien = 0;
+        $danhSach = [];
+
+        foreach (array_values($gioHang) as $idx => $item) {
+            $gia = (float) ($item['price'] ?? 0);
+            $tongTien += $gia;
+
+            $danhSach[] = [
+                'stt'       => $idx + 1,
+                'cum_san'   => $item['clusterName'] ?? 'N/A',
+                'san_bong'  => $item['pitchName'] ?? 'N/A',
+                'ngay_da'   => $item['date'] ?? 'N/A',
+                'khung_gio' => $item['time'] ?? 'N/A',
+                'gia_tien'  => number_format($gia, 0, ',', '.') . ' VNĐ'
+            ];
+        }
+
+        $tienCocDuKien = round($tongTien * 0.3);
+
+        return [
+            'trang_thai'        => 'thanh_cong',
+            'tong_so_ca'        => count($danhSach),
+            'tong_tien_san_goc' => number_format($tongTien, 0, ',', '.') . ' VNĐ',
+            'tien_coc_du_kien'  => number_format($tienCocDuKien, 0, ',', '.') . ' VNĐ (30% tiền sân, chưa gồm VAT 8% và mã khuyến mãi nếu có)',
+            'danh_sach_trong_gio' => $danhSach,
+            'goi_y_cho_bot'     => 'Liệt kê rõ số thứ tự (1, 2, 3...), tên cụm sân, tên sân, ngày đá, khung giờ và đơn giá từng ca để khách dễ theo dõi hoặc yêu cầu xóa theo số thứ tự.'
+        ];
+    }
+
+    private function thucHienXoaKhoiGioHang(array $args, array $gioHang): array
+    {
+        if (empty($gioHang)) {
+            return [
+                'gemini_text' => [
+                    'trang_thai' => 'gio_hang_trong',
+                    'thong_bao'  => 'Giỏ hàng của bạn hiện đang trống nên không có sân nào để xóa.'
+                ]
+            ];
+        }
+
+        $gioHangList = array_values($gioHang);
+        $xoaTatCa = !empty($args['xoa_tat_ca']);
+
+        // 1. Trường hợp xóa toàn bộ giỏ hàng
+        if ($xoaTatCa) {
+            $allIds = array_values(array_filter(array_column($gioHangList, 'id')));
+            return [
+                'gemini_text' => [
+                    'trang_thai' => 'thanh_cong',
+                    'so_ca_da_xoa' => count($gioHangList),
+                    'thong_bao'  => 'Đã xóa toàn bộ ' . count($gioHangList) . ' ca đặt sân khỏi giỏ hàng của bạn.'
+                ],
+                'client_action' => [
+                    'type'      => 'REMOVE_FROM_CART',
+                    'clear_all' => true,
+                    'payload'   => $allIds
+                ]
+            ];
+        }
+
+        $hasCriteria = !empty($args['so_thu_tu'])
+            || !empty($args['ten_cum_san'])
+            || !empty($args['ten_san_bong'])
+            || !empty($args['ngay_da'])
+            || !empty($args['danh_sach_gio']);
+
+        // 2. Khách chỉ nói "xóa sân trong giỏ" mà chưa nêu tiêu chí cụ thể
+        if (!$hasCriteria) {
+            if (count($gioHangList) === 1) {
+                $onlyItem = $gioHangList[0];
+                return [
+                    'gemini_text' => [
+                        'trang_thai' => 'thanh_cong',
+                        'da_xoa'     => ["{$onlyItem['pitchName']} ({$onlyItem['clusterName']}) - {$onlyItem['time']} ngày {$onlyItem['date']}"],
+                        'thong_bao'  => 'Đã xóa lịch đặt sân duy nhất khỏi giỏ hàng của bạn.'
+                    ],
+                    'client_action' => [
+                        'type'      => 'REMOVE_FROM_CART',
+                        'clear_all' => true,
+                        'payload'   => [$onlyItem['id']]
+                    ]
+                ];
+            }
+
+            return [
+                'gemini_text' => [
+                    'trang_thai'          => 'can_lam_ro',
+                    'thong_bao'           => 'Trong giỏ hàng hiện có ' . count($gioHangList) . ' ca đặt sân. Hãy liệt kê danh sách và hỏi khách muốn xóa mục số mấy hoặc khung giờ nào.',
+                    'danh_sach_trong_gio' => $this->thucHienXemGioHang($gioHangList)['danh_sach_trong_gio']
+                ]
+            ];
+        }
+
+        // 3. Lọc các mục khớp điều kiện xóa
+        $targetStt = !empty($args['so_thu_tu']) ? (int) $args['so_thu_tu'] : null;
+        $cleanCum = !empty($args['ten_cum_san']) ? $this->cleanClusterKeyword($args['ten_cum_san']) : '';
+        $sanKeyword = !empty($args['ten_san_bong']) ? trim((string) $args['ten_san_bong']) : '';
+        $targetDateDisplay = !empty($args['ngay_da']) ? date('d/m/Y', strtotime($args['ngay_da'])) : '';
+
+        $targetHours = [];
+        if (!empty($args['danh_sach_gio'])) {
+            $parsed = $this->parseRequestedHoursInput(null, $args['danh_sach_gio'], false);
+            $targetHours = $parsed['hours'] ?? [];
+        }
+
+        $matchedItems = [];
+        $remainingItems = [];
+
+        foreach ($gioHangList as $idx => $item) {
+            $isMatch = true;
+
+            if ($targetStt !== null && ($idx + 1) !== $targetStt) {
+                $isMatch = false;
+            }
+            if ($isMatch && $cleanCum !== '' && mb_stripos($item['clusterName'] ?? '', $cleanCum) === false) {
+                $isMatch = false;
+            }
+            if ($isMatch && $sanKeyword !== '') {
+                $pitchName = $item['pitchName'] ?? '';
+                if (!preg_match('/(?:^|\s)' . preg_quote($sanKeyword, '/') . '(?:$|\s)/iu', $pitchName)) {
+                    $isMatch = false;
+                }
+            }
+            if ($isMatch && $targetDateDisplay !== '' && ($item['date'] ?? '') !== $targetDateDisplay) {
+                $isMatch = false;
+            }
+            if ($isMatch && !empty($targetHours)) {
+                $itemStartHour = (int) substr((string) ($item['time'] ?? '00:00'), 0, 2);
+                if (!in_array($itemStartHour, $targetHours)) {
+                    $isMatch = false;
+                }
+            }
+
+            if ($isMatch) {
+                $matchedItems[] = $item;
+            } else {
+                $remainingItems[] = $item;
+            }
+        }
+
+        if (empty($matchedItems)) {
+            return [
+                'gemini_text' => [
+                    'trang_thai'          => 'khong_tim_thay_trong_gio',
+                    'thong_bao'           => 'Không tìm thấy lịch sân nào trong giỏ hàng khớp với yêu cầu xóa của bạn.',
+                    'danh_sach_trong_gio' => $this->thucHienXemGioHang($gioHangList)['danh_sach_trong_gio']
+                ]
+            ];
+        }
+
+        $removedIds = array_values(array_filter(array_column($matchedItems, 'id')));
+        $removedDescriptions = array_map(function ($m) {
+            return "{$m['pitchName']} ({$m['clusterName']}) - {$m['time']} ngày {$m['date']}";
+        }, $matchedItems);
+
+        $remainingTotal = array_sum(array_column($remainingItems, 'price'));
+
+        return [
+            'gemini_text' => [
+                'trang_thai'          => 'thanh_cong',
+                'da_xoa'              => $removedDescriptions,
+                'so_ca_con_lai'       => count($remainingItems),
+                'tong_tien_con_lai'   => number_format($remainingTotal, 0, ',', '.') . ' VNĐ',
+                'thong_bao'           => 'Đã xóa thành công khỏi giỏ hàng và cập nhật lại thanh giỏ hàng trên màn hình.'
+            ],
+            'client_action' => [
+                'type'      => 'REMOVE_FROM_CART',
+                'clear_all' => empty($remainingItems),
+                'payload'   => $removedIds
             ]
         ];
     }
