@@ -6,6 +6,9 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Log;
+use App\Mail\BienLaiGiaoDichMail;
 use App\Models\NguoiDung;
 use App\Models\GiaoDich;
 use App\Models\ThongBao;
@@ -106,6 +109,9 @@ class VNPayController extends Controller
         if ($secureHash == $vnp_SecureHash) {
             if ($request->vnp_ResponseCode == '00') {
                 DB::beginTransaction();
+                $mailPayload = null;
+                $emailKhach = null;
+
                 try {
                     $parts = explode('_', $request->vnp_TxnRef);
                     $userId = $parts[0];
@@ -126,6 +132,7 @@ class VNPayController extends Controller
 
                             // Sinh mã giao dịch có ý nghĩa (VD: GD002192610)
                             $maGDMoi = GiaoDich::taoMaGiaoDich($nguoiDung->MaNguoiDung, 'NapTien');
+                            $noiDungGD = "Nạp tiền VNPay (Mã GD: #{$maGDMoi})";
 
                             GiaoDich::create([
                                 'MaGiaoDich'   => $maGDMoi,
@@ -135,7 +142,7 @@ class VNPayController extends Controller
                                 'SoTien'       => $soTienNap,
                                 'SoDuTruoc'    => $soDuTruoc,
                                 'SoDuSau'      => $soDuSau,
-                                'NoiDung'      => "Nạp tiền VNPay (Mã GD: #{$maGDMoi})"
+                                'NoiDung'      => $noiDungGD
                             ]);
 
                             ThongBao::create([
@@ -145,10 +152,37 @@ class VNPayController extends Controller
                                 'LoaiThongBao' => 'ViTien'
                             ]);
 
+                            if (!empty($nguoiDung->Email)) {
+                                $emailKhach = $nguoiDung->Email;
+                                $mailPayload = [
+                                    'loai_giao_dich' => 'NapTien',
+                                    'ho_ten'         => $nguoiDung->HoTen,
+                                    'ma_giao_dich'   => $maGDMoi,
+                                    'so_tien'        => $soTienNap,
+                                    'so_du_truoc'    => $soDuTruoc,
+                                    'so_du_sau'      => $soDuSau,
+                                    'phuong_thuc'    => 'Cổng thanh toán VNPay',
+                                    'noi_dung'       => $noiDungGD,
+                                    'thoi_gian'      => now()->format('H:i:s - d/m/Y'),
+                                ];
+                            }
+
                             broadcast(new \App\Events\AdminDataUpdated())->toOthers();
                         }
                     }
                     DB::commit();
+
+                    // Gửi biên lai nạp tiền về Email khách hàng sau khi đã redirect về trang khách
+                    if ($emailKhach && $mailPayload) {
+                        dispatch(function () use ($emailKhach, $mailPayload) {
+                            try {
+                                Mail::to($emailKhach)->send(new BienLaiGiaoDichMail($mailPayload));
+                            } catch (\Exception $mailEx) {
+                                Log::error('Lỗi gửi mail biên lai nạp tiền VNPay: ' . $mailEx->getMessage());
+                            }
+                        })->afterResponse();
+                    }
+
                     return redirect($frontendUrl . '?vnpay_status=success&so_tien=' . $soTienNap);
                 } catch (\Exception $e) {
                     DB::rollBack();
