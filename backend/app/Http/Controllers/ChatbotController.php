@@ -245,13 +245,13 @@ class ChatbotController extends Controller
                     ],
                     [
                         'name' => 'xoaKhoiGioHang',
-                        'description' => 'Xóa một, nhiều hoặc toàn bộ sân bóng ra khỏi giỏ hàng hiện tại của khách hàng. Gọi hàm này khi khách yêu cầu "xóa sân ... khỏi giỏ", "bỏ khung giờ ... trong giỏ", "xóa mục số ...", hoặc "xóa hết giỏ hàng".',
+                        'description' => 'BẮT BUỘC GỌI HÀM NÀY để xóa một, nhiều hoặc toàn bộ sân bóng khỏi giỏ hàng trên trình duyệt của khách. TUYỆT ĐỐI KHÔNG tự trả lời "đã xóa" nếu chưa gọi hàm này (vì chỉ gọi hàm này mới gửi lệnh cập nhật giỏ hàng thật cho khách).',
                         'parameters' => [
                             'type' => 'OBJECT',
                             'properties' => [
                                 'xoa_tat_ca' => [
                                     'type' => 'BOOLEAN',
-                                    'description' => 'Đặt là true nếu khách muốn xóa toàn bộ / làm trống giỏ hàng.'
+                                    'description' => 'Đặt là true nếu khách muốn xóa hết / làm trống toàn bộ giỏ hàng.'
                                 ],
                                 'so_thu_tu' => [
                                     'type' => 'INTEGER',
@@ -272,7 +272,7 @@ class ChatbotController extends Controller
                                 'danh_sach_gio' => [
                                     'type' => 'ARRAY',
                                     'items' => ['type' => 'STRING'],
-                                    'description' => 'Tùy chọn: Danh sách giờ bắt đầu của các ca cần xóa (VD: ["17:00"] hoặc ["17:00", "18:00"]).'
+                                    'description' => 'CHỈ gửi giờ BẮT ĐẦU của ca cần xóa. VD: khách nói "xóa khung giờ 19h đến 20h" (1 tiếng) thì CHỈ gửi ["19:00"], KHÔNG gửi ["19:00", "20:00"]. Nếu xóa 2 tiếng "19h đến 21h" thì gửi ["19:00", "20:00"].'
                                 ]
                             ]
                         ]
@@ -301,6 +301,7 @@ class ChatbotController extends Controller
                            - Tuyệt đối KHÔNG tự bịa đặt dữ liệu sân bãi, giá tiền hay mã khuyến mãi.
                            - Tuyệt đối KHÔNG tự bịa đặt các bước thao tác trên website. Mọi hướng dẫn cách làm (nạp/rút tiền, dời lịch, hủy sân, áp voucher, tạo giải, đổi mật khẩu...) BẮT BUỘC phải lấy từ kết quả của tool `traCuuQuyDinhHeThong`.
                         5. CÁCH SỬ DỤNG TOOL CHUẨN XÁC:
+                           - XỬ LÝ ĐA YÊU CẦU TRONG 1 TIN NHẮN (QUAN TRỌNG): Nếu khách yêu cầu NHIỀU hành động cùng lúc (ví dụ: vừa xóa khung giờ vừa thêm khung giờ khác, hoặc hỏi nhiều thông tin cùng lúc), BẮT BUỘC phải gọi ĐẦY ĐỦ tất cả các tool tương ứng (gọi cả `xoaKhoiGioHang` và `themVaoGioHang`), tuyệt đối không bỏ sót bất kỳ yêu cầu nào.
                            - Khách hỏi CÁCH THỨC, HƯỚNG DẪN (nạp tiền, rút tiền, đặt sân, dời lịch, hủy sân, tạo giải, áp mã khuyến mãi, đổi mật khẩu, quên mật khẩu, đánh giá sân) HOẶC hỏi LUẬT, CHÍNH SÁCH (hoàn tiền, thuế VAT 8%, thời tiết) -> BẮT BUỘC gọi `traCuuQuyDinhHeThong`.
                            - Khách hỏi hệ thống có những cụm sân nào, hoặc hỏi sân ở một phường/khu vực -> Gọi `traCuuDanhSachCumSan`.
                            - Khách hỏi giờ mở cửa, địa chỉ, diện tích/kích thước hoặc danh sách các sân con ở 1 cụm sân -> Gọi `traCuuChiTietCumSan`.
@@ -318,8 +319,8 @@ class ChatbotController extends Controller
                            - Khách hỏi trạng thái đơn xin hủy sân gấp (đã duyệt chưa, sao bị từ chối...) -> Gọi `traCuuYeuCauHuyGap`.
                            - Khách hỏi chi tiết hóa đơn, tiền còn phải trả tại sân, VAT/khuyến mãi của đơn đặt -> Gọi `traCuuHoaDonDatSan`.
                            - Khách hỏi thông tin cá nhân, SĐT, Email, VNeID hoặc đã liên kết tài khoản ngân hàng chưa -> Gọi `traCuuThongTinCaNhan`.
-                           - Khách hỏi giỏ hàng đang có những sân nào, tổng tiền giỏ hàng bao nhiêu -> Gọi `xemGioHang`.
-                           - Khách yêu cầu xóa sân / bỏ khung giờ khỏi giỏ hàng hoặc xóa toàn bộ giỏ hàng -> Gọi `xoaKhoiGioHang`.
+                           - Khách hỏi giỏ hàng đang có những sân nào, tổng tiền giỏ hàng bao nhiêu -> BẮT BUỘC gọi `xemGioHang` (KHÔNG tự đọc lại từ tin nhắn cũ vì giỏ hàng có thể đã thay đổi).
+                           - Khách yêu cầu xóa sân / bỏ khung giờ khỏi giỏ hàng hoặc xóa hết giỏ hàng -> BẮT BUỘC gọi `xoaKhoiGioHang`. TUYỆT ĐỐI CẤM trả lời 'đã xóa' khi chưa gọi tool `xoaKhoiGioHang`.
                         6. QUY ĐỊNH NGHIÊM NGẶT VỀ THỜI GIAN (CẤM GIỜ LẺ):
                            - Hệ thống CHỈ hỗ trợ các khung giờ chẵn theo từng tiếng (VD: 06:00 - 07:00, 17:00 - 18:00, 18:00 - 19:00, 19:00 - 20:00).
                            - TUYỆT ĐỐI KHÔNG hỗ trợ giờ lẻ (như 17:30, 18h30) và KHÔNG cho phép đặt 1 tiếng rưỡi (1.5h). Nếu khách hỏi giá, kiểm tra lịch hoặc đặt sân vào giờ lẻ (VD: 17h30), hãy trả lời rõ ràng là hệ thống không có khung giờ lẻ đó và gợi ý các khung giờ chẵn liền kề."
@@ -333,103 +334,177 @@ class ChatbotController extends Controller
             $parts = $geminiResponse['candidates'][0]['content']['parts'] ?? [];
 
             $botReply = '';
-            $functionCall = null;
             $modelText = '';
-            $clientAction = null;
+            $clientActions = [];
+            $calledFunctions = [];
 
-            foreach ($parts as $key => $part) {
-                if (isset($part['functionCall'])) {
-                    $functionCall = $part['functionCall'];
-                    if (empty($parts[$key]['functionCall']['args'])) {
-                        $parts[$key]['functionCall']['args'] = new \stdClass();
+            $extractFunctionCalls = function (array &$responseParts) use (&$modelText) {
+                $calls = [];
+                foreach ($responseParts as $key => $part) {
+                    if (isset($part['functionCall'])) {
+                        if (empty($responseParts[$key]['functionCall']['args'])) {
+                            $responseParts[$key]['functionCall']['args'] = new \stdClass();
+                        }
+                        $calls[] = $responseParts[$key]['functionCall'];
+                    } elseif (isset($part['text'])) {
+                        $modelText .= $part['text'];
                     }
-                } elseif (isset($part['text'])) {
-                    $modelText .= $part['text'];
                 }
+                return $calls;
+            };
+
+            $functionCalls = $extractFunctionCalls($parts);
+
+            // BẢO VỆ CHỐNG ẢO GIÁC: Nếu khách có ý định xóa giỏ hàng mà Gemini chưa gọi xoaKhoiGioHang -> Ép gọi
+            $isCartDeleteIntent = !empty($gioHang)
+                && preg_match('/(xóa|xoá|bỏ|gỡ|làm\s*trống)/iu', $noiDung)
+                && preg_match('/(giỏ|khung\s*giờ|ca|mục|sân|hết|tất\s*cả|toàn\s*bộ)/iu', $noiDung)
+                && !preg_match('/(đã\s*cọc|hóa\s*đơn|hủy\s*gấp|giải\s*đấu|lịch\s*đã\s*đặt|phiên\s*chat)/iu', $noiDung);
+
+            if ($isCartDeleteIntent && !in_array('xoaKhoiGioHang', array_column($functionCalls, 'name'))) {
+                $forcedPayload = $payload;
+                $forcedPayload['toolConfig'] = [
+                    'functionCallingConfig' => [
+                        'mode' => 'ANY',
+                        'allowedFunctionNames' => ['xoaKhoiGioHang']
+                    ]
+                ];
+                $retryResponse = $this->callGeminiWithKeyRotation($forcedPayload);
+                $parts = $retryResponse['candidates'][0]['content']['parts'] ?? [];
+                $modelText = '';
+                $functionCalls = $extractFunctionCalls($parts);
             }
 
             $loopCount = 0;
-            while ($functionCall && $loopCount < 3) {
+            while (!empty($functionCalls) && $loopCount < 5) {
                 $loopCount++;
-                $functionName = $functionCall['name'];
-                $arguments = json_decode(json_encode($functionCall['args'] ?? []), true) ?: [];
 
-                $functionResult = null;
-                if ($functionName === 'traCuuQuyDinhHeThong') {
-                    $chromaService = app(ChromaDBService::class);
-                    $functionResult = $chromaService->timKiemQuyDinh($arguments['tu_khoa'] ?? $noiDung);
-                } elseif ($functionName === 'traCuuGiaTien') {
-                    $functionResult = $this->thucHienTraCuuGiaTien(
-                        $arguments['ten_cum_san'] ?? null,
-                        $arguments['ten_loai_san'] ?? null,
-                        $arguments['gio_da'] ?? null,
-                        $arguments['danh_sach_gio'] ?? []
-                    );
-                } elseif ($functionName === 'traCuuDanhSachCumSan') {
-                    $functionResult = $this->thucHienTraCuuDanhSachCumSan();
-                } elseif ($functionName === 'traCuuChiTietCumSan') {
-                    $functionResult = $this->thucHienTraCuuChiTietCumSan($arguments['ten_cum_san'] ?? '');
-                } elseif ($functionName === 'kiemTraLichTrong') {
-                    $functionResult = $this->thucHienKiemTraLichTrong(
-                        $arguments['ten_cum_san'] ?? null,
-                        $arguments['ten_san_bong'] ?? null,
-                        $arguments['ngay_da'] ?? '',
-                        $arguments['danh_sach_gio'] ?? [],
-                        $arguments['gio_da'] ?? null,
-                        $arguments['ten_loai_san'] ?? null,
-                        $arguments['ten_phuong'] ?? null
-                    );
-                } elseif ($functionName === 'traCuuKhuyenMaiKhaDung') {
-                    $functionResult = $this->thucHienTraCuuKhuyenMaiKhaDung($user->MaNguoiDung);
-                } elseif ($functionName === 'traCuuDanhGiaCumSan') {
-                    $functionResult = $this->thucHienTraCuuDanhGiaCumSan($arguments['ten_cum_san'] ?? '');
-                } elseif ($functionName === 'traCuuLichSuDatSan') {
-                    $functionResult = $this->thucHienTraCuuLichSuDatSan(
-                        $user->MaNguoiDung,
-                        $arguments['trang_thai'] ?? 'SapToi',
-                        $arguments['tu_ngay'] ?? null,
-                        $arguments['den_ngay'] ?? null
-                    );
-                } elseif ($functionName === 'traCuuThoiTiet7Ngay') {
-                    $functionResult = $this->thucHienTraCuuThoiTiet7Ngay(
-                        $arguments['ten_cum_san'] ?? null,
-                        $arguments['ngay_da'] ?? null,
-                        $arguments['gio_da'] ?? null
-                    );
-                } elseif ($functionName === 'traCuuYeuCauHuyGap') {
-                    $functionResult = $this->thucHienTraCuuYeuCauHuyGap($user->MaNguoiDung);
-                } elseif ($functionName === 'traCuuHoaDonDatSan') {
-                    $functionResult = $this->thucHienTraCuuHoaDonDatSan(
-                        $user->MaNguoiDung,
-                        $arguments['ma_hoa_don'] ?? null
-                    );
-                } elseif ($functionName === 'traCuuThongTinCaNhan') {
-                    $functionResult = $this->thucHienTraCuuThongTinCaNhan($user);
-                } elseif ($functionName === 'traCuuLichSuGiaoDich') {
-                    $functionResult = $this->thucHienTraCuuLichSuGiaoDich($user);
-                } elseif ($functionName === 'traCuuGiaiDauCaNhan') {
-                    $functionResult = $this->thucHienTraCuuGiaiDauCaNhan($user->MaNguoiDung);
-                } elseif ($functionName === 'themVaoGioHang') {
-                    $datSanResult = $this->thucHienThemVaoGioHang(
-                        $arguments['ten_cum_san'] ?? '',
-                        $arguments['ten_san_bong'] ?? '',
-                        $arguments['ngay_da'] ?? '',
-                        $arguments['danh_sach_gio'] ?? [],
-                        $gioHang
-                    );
-                    $functionResult = $datSanResult['gemini_text'];
-                    if (isset($datSanResult['client_action'])) {
-                        $clientAction = $datSanResult['client_action'];
-                    }
-                } elseif ($functionName === 'xemGioHang') {
-                    $functionResult = $this->thucHienXemGioHang($gioHang);
-                } elseif ($functionName === 'xoaKhoiGioHang') {
-                    $xoaResult = $this->thucHienXoaKhoiGioHang($arguments, $gioHang);
-                    $functionResult = $xoaResult['gemini_text'];
-                    if (isset($xoaResult['client_action'])) {
-                        $clientAction = $xoaResult['client_action'];
-                    }
+                // Sắp xếp thứ tự thực thi: Xóa giỏ hàng chạy TRƯỚC -> Thêm giỏ hàng / Xem giỏ hàng chạy SAU
+                // Vẫn giữ nguyên chỉ số gốc $origIdx để trả functionResponse đúng thứ tự Gemini yêu cầu
+                $indexedCalls = [];
+                foreach ($functionCalls as $idx => $fc) {
+                    $priority = match ($fc['name']) {
+                        'xoaKhoiGioHang' => 1,
+                        'themVaoGioHang' => 3,
+                        'xemGioHang'     => 4,
+                        default          => 2,
+                    };
+                    $indexedCalls[] = ['idx' => $idx, 'priority' => $priority, 'fc' => $fc];
                 }
+                usort($indexedCalls, fn($a, $b) => $a['priority'] <=> $b['priority']);
+
+                $responsePartsByIdx = [];
+
+                foreach ($indexedCalls as $itemCall) {
+                    $origIdx = $itemCall['idx'];
+                    $fc = $itemCall['fc'];
+                    $functionName = $fc['name'];
+                    $calledFunctions[] = $functionName;
+                    $arguments = json_decode(json_encode($fc['args'] ?? []), true) ?: [];
+
+                    $functionResult = null;
+                    if ($functionName === 'traCuuQuyDinhHeThong') {
+                        $chromaService = app(ChromaDBService::class);
+                        $functionResult = $chromaService->timKiemQuyDinh($arguments['tu_khoa'] ?? $noiDung);
+                    } elseif ($functionName === 'traCuuGiaTien') {
+                        $functionResult = $this->thucHienTraCuuGiaTien(
+                            $arguments['ten_cum_san'] ?? null,
+                            $arguments['ten_loai_san'] ?? null,
+                            $arguments['gio_da'] ?? null,
+                            $arguments['danh_sach_gio'] ?? []
+                        );
+                    } elseif ($functionName === 'traCuuDanhSachCumSan') {
+                        $functionResult = $this->thucHienTraCuuDanhSachCumSan();
+                    } elseif ($functionName === 'traCuuChiTietCumSan') {
+                        $functionResult = $this->thucHienTraCuuChiTietCumSan($arguments['ten_cum_san'] ?? '');
+                    } elseif ($functionName === 'kiemTraLichTrong') {
+                        $functionResult = $this->thucHienKiemTraLichTrong(
+                            $arguments['ten_cum_san'] ?? null,
+                            $arguments['ten_san_bong'] ?? null,
+                            $arguments['ngay_da'] ?? '',
+                            $arguments['danh_sach_gio'] ?? [],
+                            $arguments['gio_da'] ?? null,
+                            $arguments['ten_loai_san'] ?? null,
+                            $arguments['ten_phuong'] ?? null
+                        );
+                    } elseif ($functionName === 'traCuuKhuyenMaiKhaDung') {
+                        $functionResult = $this->thucHienTraCuuKhuyenMaiKhaDung($user->MaNguoiDung);
+                    } elseif ($functionName === 'traCuuDanhGiaCumSan') {
+                        $functionResult = $this->thucHienTraCuuDanhGiaCumSan($arguments['ten_cum_san'] ?? '');
+                    } elseif ($functionName === 'traCuuLichSuDatSan') {
+                        $functionResult = $this->thucHienTraCuuLichSuDatSan(
+                            $user->MaNguoiDung,
+                            $arguments['trang_thai'] ?? 'SapToi',
+                            $arguments['tu_ngay'] ?? null,
+                            $arguments['den_ngay'] ?? null
+                        );
+                    } elseif ($functionName === 'traCuuThoiTiet7Ngay') {
+                        $functionResult = $this->thucHienTraCuuThoiTiet7Ngay(
+                            $arguments['ten_cum_san'] ?? null,
+                            $arguments['ngay_da'] ?? null,
+                            $arguments['gio_da'] ?? null
+                        );
+                    } elseif ($functionName === 'traCuuYeuCauHuyGap') {
+                        $functionResult = $this->thucHienTraCuuYeuCauHuyGap($user->MaNguoiDung);
+                    } elseif ($functionName === 'traCuuHoaDonDatSan') {
+                        $functionResult = $this->thucHienTraCuuHoaDonDatSan(
+                            $user->MaNguoiDung,
+                            $arguments['ma_hoa_don'] ?? null
+                        );
+                    } elseif ($functionName === 'traCuuThongTinCaNhan') {
+                        $functionResult = $this->thucHienTraCuuThongTinCaNhan($user);
+                    } elseif ($functionName === 'traCuuLichSuGiaoDich') {
+                        $functionResult = $this->thucHienTraCuuLichSuGiaoDich($user);
+                    } elseif ($functionName === 'traCuuGiaiDauCaNhan') {
+                        $functionResult = $this->thucHienTraCuuGiaiDauCaNhan($user->MaNguoiDung);
+                    } elseif ($functionName === 'themVaoGioHang') {
+                        $datSanResult = $this->thucHienThemVaoGioHang(
+                            $arguments['ten_cum_san'] ?? '',
+                            $arguments['ten_san_bong'] ?? '',
+                            $arguments['ngay_da'] ?? '',
+                            $arguments['danh_sach_gio'] ?? [],
+                            $gioHang
+                        );
+                        $functionResult = $datSanResult['gemini_text'];
+                        if (isset($datSanResult['client_action'])) {
+                            $clientActions[] = $datSanResult['client_action'];
+                            // Nếu thêm thẳng vào giỏ (giỏ trước đó rỗng) -> cập nhật luôn $gioHang trong RAM
+                            if ($datSanResult['client_action']['type'] === 'ADD_TO_CART') {
+                                $gioHang = array_merge($gioHang, $datSanResult['client_action']['payload']);
+                            }
+                        }
+                    } elseif ($functionName === 'xemGioHang') {
+                        $functionResult = $this->thucHienXemGioHang($gioHang);
+                    } elseif ($functionName === 'xoaKhoiGioHang') {
+                        $xoaResult = $this->thucHienXoaKhoiGioHang($arguments, $gioHang);
+                        $functionResult = $xoaResult['gemini_text'];
+                        if (isset($xoaResult['client_action'])) {
+                            $clientActions[] = $xoaResult['client_action'];
+                            // Đồng bộ ngay $gioHang trong RAM để tool themVaoGioHang chạy kế tiếp thấy giỏ đã xóa
+                            if (!empty($xoaResult['client_action']['clear_all'])) {
+                                $gioHang = [];
+                            } else {
+                                $removedIds = $xoaResult['client_action']['payload'] ?? [];
+                                $gioHang = array_values(array_filter(
+                                    $gioHang,
+                                    fn($slot) => !in_array($slot['id'] ?? '', $removedIds)
+                                ));
+                            }
+                        }
+                    }
+
+                    $responsePartsByIdx[$origIdx] = [
+                        'functionResponse' => [
+                            'name'     => $functionName,
+                            'response' => [
+                                'name'    => $functionName,
+                                'content' => $functionResult
+                            ]
+                        ]
+                    ];
+                }
+
+                ksort($responsePartsByIdx);
 
                 $contents[] = [
                     'role'  => 'model',
@@ -438,57 +513,39 @@ class ChatbotController extends Controller
 
                 $contents[] = [
                     'role'  => 'user',
-                    'parts' => [
-                        [
-                            'functionResponse' => [
-                                'name'     => $functionName,
-                                'response' => [
-                                    'name'    => $functionName,
-                                    'content' => $functionResult
-                                ]
-                            ]
-                        ]
-                    ]
+                    'parts' => array_values($responsePartsByIdx)
                 ];
 
                 $payload['contents'] = $contents;
                 $nextResponse = $this->callGeminiWithKeyRotation($payload);
 
                 $parts = $nextResponse['candidates'][0]['content']['parts'] ?? [];
-                $functionCall = null;
                 $botReply = '';
-
-                foreach ($parts as $k => $p) {
-                    if (isset($p['functionCall'])) {
-                        $functionCall = $p['functionCall'];
-                        if (empty($parts[$k]['functionCall']['args'])) {
-                            $parts[$k]['functionCall']['args'] = new \stdClass();
-                        }
-                    } elseif (isset($p['text'])) {
-                        $botReply .= $p['text'];
-                    }
-                }
+                $functionCalls = $extractFunctionCalls($parts);
             }
 
             if (empty($botReply)) {
                 $botReply = $modelText ?: 'Dạ hiện mình đã lấy được thông tin nhưng chưa phản hồi được, bạn vui lòng thử lại nhé!';
             }
 
+            $primaryAction = $clientActions[0] ?? null;
+
             $tinNhanBot = TinNhan::create([
                 'MaPhienChat'   => $idPhienChat,
                 'NguoiGui'      => 'Bot',
                 'NoiDung'       => $botReply,
-                'DuLieuBocThem' => $clientAction,
+                'DuLieuBocThem' => $clientActions ?: $primaryAction,
             ]);
 
             $phienChat->touch();
 
             return response()->json([
-                'success'       => true,
-                'id_phien_chat' => $idPhienChat,
-                'reply'         => $botReply,
-                'tin_nhan_id'   => $tinNhanBot->MaTinNhan,
-                'client_action' => $clientAction
+                'success'        => true,
+                'id_phien_chat'  => $idPhienChat,
+                'reply'          => $botReply,
+                'tin_nhan_id'    => $tinNhanBot->MaTinNhan,
+                'client_action'  => $primaryAction,
+                'client_actions' => $clientActions
             ]);
 
         } catch (\Exception $e) {
@@ -611,7 +668,7 @@ class ChatbotController extends Controller
     }
 
     // Hàm dùng chung để bóc tách danh sách giờ & khoảng giờ (VD: "17h đến 20h", ["17:00", "18:00"]) và bắt lỗi giờ lẻ (:30)
-    private function parseRequestedHoursInput($gioDa = null, $danhSachGio = [], bool $isRangeInclusive = false): array
+    private function parseRequestedHoursInput($gioDa = null, $danhSachGio = [], bool $isRangeInclusive = false, bool $fillGapBetweenTwoHours = true): array
     {
         $rawItems = [];
         if (!empty($gioDa)) {
@@ -690,11 +747,10 @@ class ChatbotController extends Controller
         sort($hours);
 
         // Nếu AI gửi ["17:00", "20:00"] cho câu "từ 17h đến 20h", tự động lấp đầy các giờ ở giữa [17, 18, 19]
-        if (count($hours) >= 2) {
+        if ($fillGapBetweenTwoHours && count($hours) >= 2) {
             $minH = min($hours);
             $maxH = max($hours);
             if ($maxH - $minH <= 8) {
-                // Nếu khoảng cách >= 2 mà chỉ có 2 phần tử đầu cuối (VD [17, 20]), lấy từ 17 đến 19 (tức 17:00-20:00)
                 if (count($hours) === 2 && ($maxH - $minH) > 1) {
                     $hours = range($minH, $maxH - 1);
                 } else {
@@ -1987,7 +2043,7 @@ class ChatbotController extends Controller
 
         $targetHours = [];
         if (!empty($args['danh_sach_gio'])) {
-            $parsed = $this->parseRequestedHoursInput(null, $args['danh_sach_gio'], false);
+            $parsed = $this->parseRequestedHoursInput(null, $args['danh_sach_gio'], false, false);
             $targetHours = $parsed['hours'] ?? [];
         }
 
@@ -2041,19 +2097,21 @@ class ChatbotController extends Controller
             return "{$m['pitchName']} ({$m['clusterName']}) - {$m['time']} ngày {$m['date']}";
         }, $matchedItems);
 
-        $remainingTotal = array_sum(array_column($remainingItems, 'price'));
+        $remainingList = array_values($remainingItems);
+        $remainingTotal = array_sum(array_column($remainingList, 'price'));
 
         return [
             'gemini_text' => [
                 'trang_thai'          => 'thanh_cong',
                 'da_xoa'              => $removedDescriptions,
-                'so_ca_con_lai'       => count($remainingItems),
+                'so_ca_con_lai'       => count($remainingList),
                 'tong_tien_con_lai'   => number_format($remainingTotal, 0, ',', '.') . ' VNĐ',
-                'thong_bao'           => 'Đã xóa thành công khỏi giỏ hàng và cập nhật lại thanh giỏ hàng trên màn hình.'
+                'danh_sach_con_lai'   => empty($remainingList) ? [] : $this->thucHienXemGioHang($remainingList)['danh_sach_trong_gio'],
+                'thong_bao'           => 'Đã xóa thành công khỏi giỏ hàng và đồng bộ lại giao diện giỏ hàng của khách.'
             ],
             'client_action' => [
                 'type'      => 'REMOVE_FROM_CART',
-                'clear_all' => empty($remainingItems),
+                'clear_all' => empty($remainingList),
                 'payload'   => $removedIds
             ]
         ];
