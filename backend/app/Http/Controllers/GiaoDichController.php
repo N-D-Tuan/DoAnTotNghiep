@@ -5,6 +5,9 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Log;
+use App\Mail\BienLaiGiaoDichMail;
 use App\Models\GiaoDich;
 use App\Models\NguoiDung;
 use App\Models\ThongBao;
@@ -83,7 +86,8 @@ class GiaoDichController extends Controller
             $user->update($updateData);
 
             // 2. Tạo bản ghi Giao dịch
-            GiaoDich::create([
+            $noiDungRut = "Rút tiền về {$nganHang} - STK: {$stk} ({$chuTk})";
+            $giaoDich = GiaoDich::create([
                 'MaNguoiDung'    => $user->MaNguoiDung,
                 'MaNhanVienXuLy' => null,
                 'LoaiGiaoDich'   => 'RutTien',
@@ -91,7 +95,7 @@ class GiaoDichController extends Controller
                 'SoTien'         => $soTienRut,
                 'SoDuTruoc'      => $soDuTruoc,
                 'SoDuSau'        => $soDuSau,
-                'NoiDung'        => "Rút tiền về {$nganHang} - STK: {$stk} ({$chuTk})"
+                'NoiDung'        => $noiDungRut
             ]);
 
             // 3. Tạo thông báo cho khách hàng
@@ -104,12 +108,39 @@ class GiaoDichController extends Controller
 
             DB::commit();
 
+            // 4. Gửi biên lai rút tiền về Email khách hàng sau khi đã trả response (không làm chậm giao diện)
+            if (!empty($user->Email)) {
+                $emailKhach = $user->Email;
+                $mailPayload = [
+                    'loai_giao_dich' => 'RutTien',
+                    'ho_ten'         => $user->HoTen,
+                    'ma_giao_dich'   => $giaoDich->MaGiaoDich ?? $giaoDich->ID ?? '',
+                    'so_tien'        => $soTienRut,
+                    'so_du_truoc'    => $soDuTruoc,
+                    'so_du_sau'      => $soDuSau,
+                    'phuong_thuc'    => 'Chuyển khoản về ngân hàng liên kết',
+                    'ngan_hang'      => $nganHang,
+                    'so_tai_khoan'   => $stk,
+                    'chu_tai_khoan'  => $chuTk,
+                    'noi_dung'       => $noiDungRut,
+                    'thoi_gian'      => now()->format('H:i:s - d/m/Y'),
+                ];
+
+                dispatch(function () use ($emailKhach, $mailPayload) {
+                    try {
+                        Mail::to($emailKhach)->send(new BienLaiGiaoDichMail($mailPayload));
+                    } catch (\Exception $mailEx) {
+                        Log::error('Lỗi gửi mail biên lai rút tiền: ' . $mailEx->getMessage());
+                    }
+                })->afterResponse();
+            }
+
             broadcast(new \App\Events\UserDataUpdated($user->MaNguoiDung))->toOthers();
             broadcast(new \App\Events\AdminDataUpdated())->toOthers();
 
             return response()->json([
                 'success' => true,
-                'message' => 'Rút tiền thành công! Số dư ví đã được cập nhật.',
+                'message' => 'Rút tiền thành công! Biên lai giao dịch đã được gửi về Email của bạn.',
                 'user'    => $user
             ]);
         } catch (\Exception $e) {

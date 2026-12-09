@@ -138,10 +138,9 @@ async function syncUserWallet() {
 
             // 2. TỰ ĐỘNG QUÉT LẠI DỮ LIỆU CỦA TRANG ĐANG MỞ (NẾU CÓ)
             
-            // Khách đang mở trang "Ví tiền" -> Load lại Lịch sử giao dịch
+            // Khách đang mở trang "Ví tiền" -> Load lại Lịch sử giao dịch nhưng giữ nguyên bộ lọc đang chọn
             if (document.getElementById('transaction-list')) {
-                const dateFilter = document.getElementById('tx-date-filter')?.value || '';
-                loadTransactionHistory(dateFilter);
+                loadTransactionHistory();
             }
             
         }
@@ -5722,13 +5721,38 @@ window.addEventListener('click', function(e) {
 });
 
 // ======================================================
-// MODULE: QUẢN LÝ VÍ & VNPAY
+// MODULE: QUẢN LÝ VÍ, LỌC NÂNG CAO & XUẤT SAO KÊ
 // ======================================================
+let allMyTransactionsData = [];
+let filteredMyTransactionsData = [];
+let txFilterState = {
+    mode: 'all', // 'all' | 'day' | 'range' | 'month' | 'year'
+    day: '',
+    from: '',
+    to: '',
+    month: '',
+    year: String(new Date().getFullYear())
+};
 
-// 1. Render Giao diện Ví (Giữ nguyên 100% Thẻ Số dư khả dụng của bạn)
+// 1. Render Giao diện Ví
 async function renderWallet(statusMessage = null, isSuccess = true) {
-    updateActiveNav('renderWallet'); 
+    updateActiveNav('renderWallet');
     currentClusterId = null;
+
+    // Reset bộ lọc về mặc định khi mở lại trang Ví
+    const now = new Date();
+    const pad = n => (n < 10 ? '0' + n : n);
+    const todayYmd = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    const currentMonthYm = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
+
+    txFilterState = {
+        mode: 'all',
+        day: todayYmd,
+        from: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`,
+        to: todayYmd,
+        month: currentMonthYm,
+        year: String(now.getFullYear())
+    };
 
     await syncUserWallet();
 
@@ -5753,10 +5777,9 @@ async function renderWallet(statusMessage = null, isSuccess = true) {
         ${alertHtml}
 
         <div style="display: grid; grid-template-columns: 380px 1fr; gap: 28px; align-items: start;">
-            <!-- Cột trái: Giữ nguyên 100% Thẻ Số dư khả dụng -->
+            <!-- Cột trái: Thẻ Số dư khả dụng -->
             <div style="display: flex; flex-direction: column; gap: 18px;">
                 <div style="background: linear-gradient(135deg, var(--primary) 0%, #047857 100%); border-radius: 20px; padding: 30px; color: white; box-shadow: 0 15px 30px rgba(16, 185, 129, 0.25); position: relative; overflow: hidden;">
-                    <!-- Decor vòng tròn -->
                     <div style="position: absolute; top: -30px; right: -30px; width: 150px; height: 150px; background: rgba(255,255,255,0.1); border-radius: 50%;"></div>
                     <div style="position: absolute; bottom: -20px; right: 50px; width: 80px; height: 80px; background: rgba(255,255,255,0.05); border-radius: 50%;"></div>
                     
@@ -5778,36 +5801,47 @@ async function renderWallet(statusMessage = null, isSuccess = true) {
                     </div>
                 </div>
 
-                <!-- Khung tiện ích thông tin bổ trợ bên dưới thẻ Ví -->
                 <div style="background: #ffffff; border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px; box-shadow: var(--shadow-sm);">
                     <div style="font-size: 0.85rem; font-weight: 700; color: #0f172a; margin-bottom: 10px; display: flex; align-items: center; gap: 8px;">
                         <i class="fa-solid fa-shield-check" style="color: var(--primary);"></i> Thông tin giao dịch an toàn
                     </div>
                     <div style="font-size: 0.83rem; color: #64748b; line-height: 1.6;">
-                        <div style="margin-bottom: 6px;">&bull; <strong>Nạp tiền:</strong> Cộng số dư tức thì qua cổng VNPay (tối thiểu 10.000đ).</div>
+                        <div style="margin-bottom: 6px;">&bull; <strong>Nạp / Rút tiền:</strong> Biên lai giao dịch được gửi tự động về Email cá nhân.</div>
                         <div>&bull; <strong>Hoàn cọc tự động:</strong> Tiền cọc hủy sân hợp lệ được cộng trả trực tiếp vào ví 100%.</div>
                     </div>
                 </div>
             </div>
 
-            <!-- Cột phải: Lịch sử giao dịch nâng cấp -->
+            <!-- Cột phải: Lịch sử giao dịch + Bộ lọc nâng cao + Xuất sao kê -->
             <div style="background: white; border-radius: 20px; padding: 24px 26px; box-shadow: var(--shadow-sm); border: 1px solid var(--border); display: flex; flex-direction: column;">
-                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px solid #f1f5f9;">
-                    <div>
-                        <h3 style="margin: 0; font-size: 1.2rem; font-weight: 800; color: var(--text-dark); display: flex; align-items: center; gap: 10px;">
-                            <span style="width: 34px; height: 34px; border-radius: 10px; background: #f0fdf4; color: var(--primary); display: inline-flex; align-items: center; justify-content: center; font-size: 0.95rem;">
-                                <i class="fa-solid fa-clock-rotate-left"></i>
-                            </span>
-                            Lịch sử biến động số dư
-                        </h3>
-                    </div>
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <input type="date" id="tx-date-filter" class="form-control" style="width: auto; height: 38px; padding: 0 12px; font-size: 0.88rem; border-radius: 9px; background: #f8fafc; cursor: pointer;" onchange="loadTransactionHistory(this.value)">
-                        <button type="button" class="btn-outline-sm" style="height: 38px; padding: 0 12px; border-radius: 9px;" onclick="document.getElementById('tx-date-filter').value=''; loadTransactionHistory('')" title="Xem tất cả ngày">
-                            Tất cả
-                        </button>
-                    </div>
+                <!-- Hàng tiêu đề + Nút Xuất sao kê -->
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid #f1f5f9;">
+                    <h3 style="margin: 0; font-size: 1.2rem; font-weight: 800; color: var(--text-dark); display: flex; align-items: center; gap: 10px;">
+                        <span style="width: 34px; height: 34px; border-radius: 10px; background: #f0fdf4; color: var(--primary); display: inline-flex; align-items: center; justify-content: center; font-size: 0.95rem;">
+                            <i class="fa-solid fa-clock-rotate-left"></i>
+                        </span>
+                        Lịch sử biến động số dư
+                    </h3>
+                    <button type="button" onclick="exportTransactionStatement()" style="height: 38px; padding: 0 14px; border-radius: 9px; border: 1px solid #93c5fd; background: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 0.85rem; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;">
+                        <i class="fa-solid fa-file-export"></i> Xuất sao kê
+                    </button>
                 </div>
+
+                <!-- Thanh bộ lọc thời gian -->
+                <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 12px; margin-bottom: 14px;">
+                    <select id="tx-filter-mode" class="form-control" style="width: 175px; height: 36px; padding-top: 0; padding-bottom: 0; font-size: 0.86rem; font-weight: 600; background: #ffffff; cursor: pointer;" onchange="handleTxFilterModeChange(this.value)">
+                        <option value="all">Tất cả thời gian</option>
+                        <option value="day">Lọc theo ngày</option>
+                        <option value="range">Từ ngày đến ngày</option>
+                        <option value="month">Lọc theo tháng</option>
+                        <option value="year">Lọc theo năm</option>
+                    </select>
+
+                    <div id="tx-filter-inputs-wrap" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1;"></div>
+                </div>
+
+                <!-- Thanh tóm tắt kỳ sao kê -->
+                <div id="tx-summary-bar" style="display: none; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px;"></div>
                 
                 <div id="transaction-list" style="flex: 1;">
                     <div style="text-align:center; padding: 30px;"><i class="fa-solid fa-spinner fa-spin" style="color: var(--primary); font-size: 1.5rem;"></i></div>
@@ -5816,6 +5850,7 @@ async function renderWallet(statusMessage = null, isSuccess = true) {
         </div>
     `;
 
+    renderTxFilterInputs();
     loadTransactionHistory();
 
     if (statusMessage) {
@@ -5829,103 +5864,427 @@ async function renderWallet(statusMessage = null, isSuccess = true) {
     }
 }
 
+function getAvailableTransactionYears() {
+    const years = new Set([new Date().getFullYear()]);
+    allMyTransactionsData.forEach(tx => {
+        if (tx.txYear) years.add(tx.txYear);
+    });
+    return Array.from(years).sort((a, b) => b - a);
+}
+
+function getAvailableTransactionMonths() {
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth() + 1;
+    const years = getAvailableTransactionYears();
+    const monthSet = new Set();
+
+    // Thêm các tháng có sẵn trong dữ liệu giao dịch
+    allMyTransactionsData.forEach(tx => {
+        if (tx.filterMonthStr) monthSet.add(tx.filterMonthStr);
+    });
+
+    // Bổ sung đầy đủ các tháng trong các năm khả dụng (năm hiện tại lấy đến tháng hiện tại)
+    years.forEach(y => {
+        const maxM = (y === currentYear) ? currentMonth : 12;
+        for (let m = maxM; m >= 1; m--) {
+            monthSet.add(`${y}-${m < 10 ? '0' + m : m}`);
+        }
+    });
+
+    return Array.from(monthSet).sort((a, b) => b.localeCompare(a)); // Mới nhất lên đầu
+}
+
+window.renderTxFilterInputs = function() {
+    const wrap = document.getElementById('tx-filter-inputs-wrap');
+    if (!wrap) return;
+
+    const mode = txFilterState.mode;
+    if (mode === 'all') {
+        wrap.innerHTML = `<span style="font-size: 0.82rem; color: #64748b;">Đang hiển thị toàn bộ lịch sử giao dịch của ví.</span>`;
+        return;
+    }
+
+    if (mode === 'day') {
+        wrap.innerHTML = `
+            <input type="date" id="tx-filter-day" class="form-control" value="${txFilterState.day}" style="width: 160px; height: 36px; padding-top: 0; padding-bottom: 0; font-size: 0.86rem; background: #fff;" onchange="txFilterState.day = this.value; applyTransactionFiltersAndRender();">
+        `;
+        return;
+    }
+
+    if (mode === 'range') {
+        wrap.innerHTML = `
+            <span style="font-size: 0.82rem; color: #64748b; font-weight: 600;">Từ</span>
+            <input type="date" id="tx-filter-from" class="form-control" value="${txFilterState.from}" style="width: 148px; height: 36px; padding-top: 0; padding-bottom: 0; font-size: 0.84rem; background: #fff;" onchange="handleTxRangeChange()">
+            <span style="font-size: 0.82rem; color: #64748b; font-weight: 600;">đến</span>
+            <input type="date" id="tx-filter-to" class="form-control" value="${txFilterState.to}" style="width: 148px; height: 36px; padding-top: 0; padding-bottom: 0; font-size: 0.84rem; background: #fff;" onchange="handleTxRangeChange()">
+        `;
+        return;
+    }
+
+    if (mode === 'month') {
+        const months = getAvailableTransactionMonths();
+        if (!txFilterState.month && months.length > 0) {
+            txFilterState.month = months[0];
+        }
+        wrap.innerHTML = `
+            <select id="tx-filter-month" class="form-control" style="width: 130px; height: 36px; padding-top: 0; padding-bottom: 0; font-size: 0.86rem; font-weight: 600; background: #fff; cursor: pointer;" onchange="txFilterState.month = this.value; applyTransactionFiltersAndRender();">
+                ${months.map(ym => {
+                    const [y, m] = ym.split('-');
+                    return `<option value="${ym}" ${txFilterState.month === ym ? 'selected' : ''}>${m}/${y}</option>`;
+                }).join('')}
+            </select>
+        `;
+        return;
+    }
+
+    if (mode === 'year') {
+        const years = getAvailableTransactionYears();
+        wrap.innerHTML = `
+            <select id="tx-filter-year" class="form-control" style="width: 130px; height: 36px; padding-top: 0; padding-bottom: 0; font-size: 0.86rem; font-weight: 600; background: #fff; cursor: pointer;" onchange="txFilterState.year = this.value; applyTransactionFiltersAndRender();">
+                ${years.map(y => `<option value="${y}" ${String(txFilterState.year) === String(y) ? 'selected' : ''}>Năm ${y}</option>`).join('')}
+            </select>
+        `;
+    }
+};
+
+window.handleTxFilterModeChange = function(newMode) {
+    txFilterState.mode = newMode;
+    renderTxFilterInputs();
+    applyTransactionFiltersAndRender();
+};
+
+window.handleTxRangeChange = function() {
+    const fromVal = document.getElementById('tx-filter-from')?.value || '';
+    const toVal = document.getElementById('tx-filter-to')?.value || '';
+    if (fromVal && toVal && fromVal > toVal) {
+        showToast('Ngày bắt đầu không được lớn hơn ngày kết thúc!');
+        return;
+    }
+    txFilterState.from = fromVal;
+    txFilterState.to = toVal;
+    applyTransactionFiltersAndRender();
+};
+
+function getTxFilterPeriodLabel() {
+    const fmtYmd = (ymd) => ymd ? ymd.split('-').reverse().join('/') : '...';
+    if (txFilterState.mode === 'day') return `Ngày ${fmtYmd(txFilterState.day)}`;
+    if (txFilterState.mode === 'range') return `Từ ${fmtYmd(txFilterState.from)} đến ${fmtYmd(txFilterState.to)}`;
+    if (txFilterState.mode === 'month') {
+        if (!txFilterState.month) return 'Theo tháng';
+        const [y, m] = txFilterState.month.split('-');
+        return `Tháng ${m}/${y}`;
+    }
+    if (txFilterState.mode === 'year') return `Năm ${txFilterState.year}`;
+    return 'Toàn bộ thời gian';
+}
+
 // 2. Load API Lịch sử giao dịch
-async function loadTransactionHistory(filterDate = '') {
+async function loadTransactionHistory() {
     const listContainer = document.getElementById('transaction-list');
+    if (!listContainer) return;
+
     try {
         const response = await fetch(`${API_BASE_URL}/giao-dich/cua-toi`);
         const data = await response.json();
-        
+
         if (!data.success) throw new Error('API Error');
 
-        let transactions = data.data || [];
-
-        transactions = transactions.map(tx => {
+        const rawList = data.data || [];
+        allMyTransactionsData = rawList.map(tx => {
             let localDateStr = '';
-            let filterMatchStr = '';
-            
+            let filterDateStr = '';
+            let filterMonthStr = '';
+            let txYear = null;
+
             if (tx.NgayTao) {
-                const d = new Date(tx.NgayTao); 
-                const pad = n => n < 10 ? '0' + n : n;
-                localDateStr = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} - ${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()}`;
-                filterMatchStr = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+                const d = new Date(tx.NgayTao);
+                const pad = n => (n < 10 ? '0' + n : n);
+                localDateStr = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} - ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+                filterDateStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+                filterMonthStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+                txYear = d.getFullYear();
             }
-            
-            return { 
-                ...tx, 
-                displayDate: localDateStr, 
-                filterDateStr: filterMatchStr 
+
+            return {
+                ...tx,
+                displayDate: localDateStr,
+                filterDateStr,
+                filterMonthStr,
+                txYear
             };
         });
 
-        if (filterDate) {
-            transactions = transactions.filter(tx => tx.filterDateStr === filterDate);
+        if (txFilterState.mode === 'year' || txFilterState.mode === 'month') {
+            renderTxFilterInputs();
         }
-
-        if (transactions.length === 0) {
-            listContainer.innerHTML = `
-                <div style="text-align: center; color: var(--text-muted); padding: 50px 20px; border: 1px dashed #e2e8f0; border-radius: 14px;">
-                    <i class="fa-solid fa-receipt" style="font-size: 2.8rem; color: #cbd5e1; margin-bottom: 12px; display: block;"></i>
-                    <div style="font-weight: 600; color: #475569;">Chưa có giao dịch nào${filterDate ? ' trong ngày này' : ''}</div>
-                </div>`;
-            return;
-        }
-
-        let html = '<div style="display: flex; flex-direction: column; gap: 10px; max-height: 430px; overflow-y: auto; padding-right: 6px; scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent;">';
-        
-        transactions.forEach(tx => {
-            const isCong = tx.DongTien === 'Cong';
-            const sign = isCong ? '+' : '-';
-            const color = isCong ? '#047857' : '#dc2626';
-            const amountBg = isCong ? '#ecfdf5' : '#fef2f2';
-            const bgIcon = isCong ? '#d1fae5' : '#fee2e2';
-            
-            let icon = 'fa-money-bill-wave';
-            if(tx.LoaiGiaoDich === 'NapTien') icon = 'fa-arrow-down';
-            if(tx.LoaiGiaoDich === 'DatSan') icon = 'fa-calendar-check';
-            if(tx.LoaiGiaoDich === 'RutTien') icon = 'fa-arrow-up';
-            if(tx.LoaiGiaoDich === 'HoanTienHuyGap' || tx.LoaiGiaoDich === 'HoanTienHuySan') icon = 'fa-rotate-left';
-
-            const soDuTruoc = Number(tx.SoDuTruoc || 0).toLocaleString('vi-VN');
-            const soDuSau = Number(tx.SoDuSau || 0).toLocaleString('vi-VN');
-            const maGD = tx.MaGiaoDich || tx.ID || '';
-
-            // Tự động thay thế chuỗi mã tham chiếu cũ (VD: ND002_1794311155) bằng đúng khóa chính MaGiaoDich (VD: #GD328)
-            let noiDungHienThi = tx.NoiDung || tx.LoaiGiaoDich;
-            noiDungHienThi = noiDungHienThi.replace(/\(Mã GD:\s*[^)]+\)/gi, '').trim();
-
-            html += `
-                <div class="tx-item-card">
-                    <div style="display: flex; align-items: center; gap: 14px; max-width: 72%;">
-                        <div style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 12px; background: ${bgIcon}; color: ${color}; display: flex; align-items: center; justify-content: center; font-size: 1.1rem;">
-                            <i class="fa-solid ${icon}"></i>
-                        </div>
-                        <div>
-                            <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 4px;">
-                                <span style="font-weight: 700; color: #0f172a; font-size: 0.94rem; line-height: 1.35;">${noiDungHienThi}</span>
-                                ${maGD ? `<span style="font-family: monospace; font-size: 0.76rem; font-weight: 700; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 2px 8px; border-radius: 6px;">#${maGD}</span>` : ''}
-                            </div>
-                            <div style="font-size: 0.8rem; color: #64748b; display: flex; align-items: center; flex-wrap: wrap; gap: 10px;">
-                                <span><i class="fa-regular fa-clock" style="margin-right: 4px;"></i>${tx.displayDate}</span>
-                                <span style="background: #f1f5f9; padding: 2px 8px; border-radius: 6px; font-size: 0.76rem;">
-                                    Số dư: ${soDuTruoc}đ &rarr; <strong style="color: #0f172a;">${soDuSau}đ</strong>
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-                    <div style="font-weight: 800; font-size: 1.02rem; color: ${color}; background: ${amountBg}; padding: 6px 12px; border-radius: 8px; flex-shrink: 0;">
-                        ${sign}${Number(tx.SoTien).toLocaleString('vi-VN')}đ
-                    </div>
-                </div>
-            `;
-        });
-        html += '</div>';
-        listContainer.innerHTML = html;
-
+        applyTransactionFiltersAndRender();
     } catch (e) {
         listContainer.innerHTML = `<div style="color: var(--danger); text-align: center; padding: 20px;">Lỗi tải dữ liệu giao dịch.</div>`;
     }
 }
+
+function applyTransactionFiltersAndRender() {
+    const listContainer = document.getElementById('transaction-list');
+    const summaryBar = document.getElementById('tx-summary-bar');
+    if (!listContainer) return;
+
+    const filtered = allMyTransactionsData.filter(tx => {
+        if (txFilterState.mode === 'day') {
+            return !txFilterState.day || tx.filterDateStr === txFilterState.day;
+        }
+        if (txFilterState.mode === 'range') {
+            if (txFilterState.from && tx.filterDateStr < txFilterState.from) return false;
+            if (txFilterState.to && tx.filterDateStr > txFilterState.to) return false;
+            return true;
+        }
+        if (txFilterState.mode === 'month') {
+            return !txFilterState.month || tx.filterMonthStr === txFilterState.month;
+        }
+        if (txFilterState.mode === 'year') {
+            return !txFilterState.year || String(tx.txYear) === String(txFilterState.year);
+        }
+        return true;
+    });
+
+    filteredMyTransactionsData = filtered;
+
+    const totalIn = filtered.filter(t => t.DongTien === 'Cong').reduce((s, t) => s + Number(t.SoTien || 0), 0);
+    const totalOut = filtered.filter(t => t.DongTien !== 'Cong').reduce((s, t) => s + Number(t.SoTien || 0), 0);
+
+    if (summaryBar) {
+        if (filtered.length > 0) {
+            summaryBar.style.display = 'grid';
+            summaryBar.innerHTML = `
+                <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:8px 12px;">
+                    <div style="font-size:0.74rem; color:#64748b;">Số giao dịch</div>
+                    <div style="font-size:0.98rem; font-weight:800; color:#0f172a;">${filtered.length} giao dịch</div>
+                </div>
+                <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:8px 12px;">
+                    <div style="font-size:0.74rem; color:#166534;">Tổng ghi có (+)</div>
+                    <div style="font-size:0.98rem; font-weight:800; color:#047857;">+${totalIn.toLocaleString('vi-VN')}đ</div>
+                </div>
+                <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:8px 12px;">
+                    <div style="font-size:0.74rem; color:#991b1b;">Tổng ghi nợ (-)</div>
+                    <div style="font-size:0.98rem; font-weight:800; color:#dc2626;">-${totalOut.toLocaleString('vi-VN')}đ</div>
+                </div>
+            `;
+        } else {
+            summaryBar.style.display = 'none';
+        }
+    }
+
+    if (filtered.length === 0) {
+        listContainer.innerHTML = `
+            <div style="text-align: center; color: var(--text-muted); padding: 50px 20px; border: 1px dashed #e2e8f0; border-radius: 14px;">
+                <i class="fa-solid fa-receipt" style="font-size: 2.8rem; color: #cbd5e1; margin-bottom: 12px; display: block;"></i>
+                <div style="font-weight: 600; color: #475569;">Chưa có giao dịch nào trong khoảng: ${getTxFilterPeriodLabel()}</div>
+            </div>`;
+        return;
+    }
+
+    let html = '<div style="display: flex; flex-direction: column; gap: 10px; max-height: 430px; overflow-y: auto; padding-right: 6px; scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent;">';
+
+    filtered.forEach(tx => {
+        const isCong = tx.DongTien === 'Cong';
+        const sign = isCong ? '+' : '-';
+        const color = isCong ? '#047857' : '#dc2626';
+        const amountBg = isCong ? '#ecfdf5' : '#fef2f2';
+        const bgIcon = isCong ? '#d1fae5' : '#fee2e2';
+
+        let icon = 'fa-money-bill-wave';
+        if (tx.LoaiGiaoDich === 'NapTien') icon = 'fa-arrow-down';
+        if (tx.LoaiGiaoDich === 'DatSan') icon = 'fa-calendar-check';
+        if (tx.LoaiGiaoDich === 'RutTien') icon = 'fa-arrow-up';
+        if (tx.LoaiGiaoDich === 'HoanTienHuyGap' || tx.LoaiGiaoDich === 'HoanTienHuySan') icon = 'fa-rotate-left';
+
+        const soDuTruoc = Number(tx.SoDuTruoc || 0).toLocaleString('vi-VN');
+        const soDuSau = Number(tx.SoDuSau || 0).toLocaleString('vi-VN');
+        const maGD = tx.MaGiaoDich || tx.ID || '';
+
+        let noiDungHienThi = tx.NoiDung || tx.LoaiGiaoDich;
+        noiDungHienThi = noiDungHienThi.replace(/\(Mã GD:\s*[^)]+\)/gi, '').trim();
+
+        html += `
+            <div class="tx-item-card">
+                <div style="display: flex; align-items: center; gap: 14px; max-width: 72%;">
+                    <div style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 12px; background: ${bgIcon}; color: ${color}; display: flex; align-items: center; justify-content: center; font-size: 1.1rem;">
+                        <i class="fa-solid ${icon}"></i>
+                    </div>
+                    <div>
+                        <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 4px;">
+                            <span style="font-weight: 700; color: #0f172a; font-size: 0.94rem; line-height: 1.35;">${noiDungHienThi}</span>
+                            ${maGD ? `<span style="font-family: monospace; font-size: 0.76rem; font-weight: 700; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 2px 8px; border-radius: 6px;">#${maGD}</span>` : ''}
+                        </div>
+                        <div style="font-size: 0.8rem; color: #64748b; display: flex; align-items: center; flex-wrap: wrap; gap: 10px;">
+                            <span><i class="fa-regular fa-clock" style="margin-right: 4px;"></i>${tx.displayDate}</span>
+                            <span style="background: #f1f5f9; padding: 2px 8px; border-radius: 6px; font-size: 0.76rem;">
+                                Số dư: ${soDuTruoc}đ &rarr; <strong style="color: #0f172a;">${soDuSau}đ</strong>
+                            </span>
+                        </div>
+                    </div>
+                </div>
+                <div style="font-weight: 800; font-size: 1.02rem; color: ${color}; background: ${amountBg}; padding: 6px 12px; border-radius: 8px; flex-shrink: 0;">
+                    ${sign}${Number(tx.SoTien).toLocaleString('vi-VN')}đ
+                </div>
+            </div>
+        `;
+    });
+    html += '</div>';
+    listContainer.innerHTML = html;
+}
+
+// 3. Xuất Sao kê giao dịch kiểu Ngân hàng (In / Lưu PDF theo đúng bộ lọc đang chọn)
+window.exportTransactionStatement = function() {
+    if (!filteredMyTransactionsData || filteredMyTransactionsData.length === 0) {
+        showToast('Không có giao dịch nào trong kỳ đã chọn để xuất sao kê!');
+        return;
+    }
+
+    const user = JSON.parse(sessionStorage.getItem('dn_football_user')) || {};
+    const periodLabel = getTxFilterPeriodLabel();
+    const exportedAt = new Date().toLocaleString('vi-VN');
+
+    // Sắp xếp tăng dần theo thời gian để đọc giống sao kê ngân hàng (từ giao dịch đầu kỳ -> cuối kỳ)
+    const chronoList = [...filteredMyTransactionsData].sort((a, b) => new Date(a.NgayTao || 0) - new Date(b.NgayTao || 0));
+
+    const openingBalance = Number(chronoList[0]?.SoDuTruoc || 0);
+    const closingBalance = Number(chronoList[chronoList.length - 1]?.SoDuSau || 0);
+    const totalCredit = chronoList.filter(t => t.DongTien === 'Cong').reduce((s, t) => s + Number(t.SoTien || 0), 0);
+    const totalDebit = chronoList.filter(t => t.DongTien !== 'Cong').reduce((s, t) => s + Number(t.SoTien || 0), 0);
+
+    const typeLabelMap = {
+        NapTien: 'Nạp tiền ví',
+        RutTien: 'Rút tiền ví',
+        DatSan: 'Thanh toán đặt sân',
+        HoanTienHuySan: 'Hoàn cọc hủy sân',
+        HoanTienHuyGap: 'Hoàn cọc hủy gấp'
+    };
+
+    const rowsHtml = chronoList.map((tx, idx) => {
+        const isCong = tx.DongTien === 'Cong';
+        const maGD = tx.MaGiaoDich || tx.ID || '';
+        const noiDung = String(tx.NoiDung || tx.LoaiGiaoDich || '').replace(/\(Mã GD:\s*[^)]+\)/gi, '').trim();
+        const loaiText = typeLabelMap[tx.LoaiGiaoDich] || tx.LoaiGiaoDich;
+
+        return `
+            <tr>
+                <td style="text-align:center;">${idx + 1}</td>
+                <td style="text-align:center; white-space:nowrap;">${tx.displayDate}</td>
+                <td style="text-align:center; font-family:monospace; font-weight:700;">#${maGD}</td>
+                <td>
+                    <div style="font-weight:700; color:#0f172a;">${loaiText}</div>
+                    <div style="font-size:11.5px; color:#475569; margin-top:2px;">${noiDung}</div>
+                </td>
+                <td style="text-align:right; color:#dc2626; font-weight:700; white-space:nowrap;">${!isCong ? '-' + Number(tx.SoTien).toLocaleString('vi-VN') + 'đ' : ''}</td>
+                <td style="text-align:right; color:#047857; font-weight:700; white-space:nowrap;">${isCong ? '+' + Number(tx.SoTien).toLocaleString('vi-VN') + 'đ' : ''}</td>
+                <td style="text-align:right; font-weight:700; color:#0f172a; white-space:nowrap;">${Number(tx.SoDuSau || 0).toLocaleString('vi-VN')}đ</td>
+            </tr>
+        `;
+    }).join('');
+
+    const printWin = window.open('', '_blank', 'width=980,height=800');
+    if (!printWin) {
+        showToast('Vui lòng cho phép mở cửa sổ Pop-up để xuất sao kê!');
+        return;
+    }
+
+    printWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="vi">
+        <head>
+            <meta charset="UTF-8">
+            <title>Sao kê ví điện tử DN Football - ${periodLabel}</title>
+            <style>
+                body { font-family: Arial, sans-serif; color: #0f172a; margin: 24px; font-size: 12.5px; line-height: 1.45; }
+                .sheet { border: 1.5px solid #cbd5e1; border-radius: 8px; overflow: hidden; }
+                .head { padding: 18px 22px; background: #f8fafc; border-bottom: 2px solid #0b5d3b; display: flex; justify-content: space-between; align-items: flex-start; }
+                .brand { font-size: 16px; font-weight: 800; color: #0b5d3b; }
+                .title { font-size: 18px; font-weight: 800; color: #0f172a; text-transform: uppercase; }
+                .meta { padding: 14px 22px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 20px; border-bottom: 1px solid #e2e8f0; background: #ffffff; }
+                .summary-grid { padding: 14px 22px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; }
+                .sum-box { background: #fff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; }
+                .sum-lbl { font-size: 11px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+                .sum-val { font-size: 14px; font-weight: 800; margin-top: 4px; }
+                .body-wrap { padding: 16px 22px; }
+                table { width: 100%; border-collapse: collapse; font-size: 12px; }
+                th, td { border: 1px solid #cbd5e1; padding: 8px 9px; vertical-align: top; }
+                th { background: #f1f5f9; font-weight: 700; color: #0f172a; }
+                .foot { padding: 12px 22px; background: #f8fafc; border-top: 1px solid #cbd5e1; font-size: 11.5px; color: #64748b; display: flex; justify-content: space-between; }
+                @media print { body { margin: 0; } .sheet { border: none; } }
+            </style>
+        </head>
+        <body>
+            <div class="sheet">
+                <div class="head">
+                    <div>
+                        <div class="brand">HỆ THỐNG SÂN BÓNG ĐÁ DN FOOTBALL</div>
+                        <div style="color:#475569; margin-top:3px;">Địa chỉ: TP. Đà Nẵng, Việt Nam</div>
+                        <div style="color:#475569;">Hotline CSKH: 0899.244.124</div>
+                    </div>
+                    <div style="text-align:right;">
+                        <div class="title">SAO KÊ TÀI KHOẢN VÍ ĐIỆN TỬ</div>
+                        <div style="margin-top:4px;">Kỳ sao kê: <strong style="color:#0b5d3b;">${periodLabel}</strong></div>
+                        <div style="color:#64748b; font-size:11.5px;">Ngày xuất: ${exportedAt}</div>
+                    </div>
+                </div>
+
+                <div class="meta">
+                    <div><strong>Chủ tài khoản:</strong> ${user.HoTen || 'Khách hàng'}</div>
+                    <div><strong>Mã khách hàng:</strong> #${user.MaNguoiDung || user.ID || ''}</div>
+                    <div><strong>Số điện thoại:</strong> ${user.SoDienThoai || 'N/A'}</div>
+                    <div><strong>Email:</strong> ${user.Email || 'N/A'}</div>
+                    <div><strong>Tổng số giao dịch trong kỳ:</strong> ${chronoList.length} giao dịch</div>
+                    <div><strong>Số dư ví hiện tại:</strong> <strong style="color:#0b5d3b;">${Number(user.SoDuVi || 0).toLocaleString('vi-VN')}đ</strong></div>
+                </div>
+
+                <div class="summary-grid">
+                    <div class="sum-box">
+                        <div class="sum-lbl">Số dư đầu kỳ</div>
+                        <div class="sum-val" style="color:#334155;">${openingBalance.toLocaleString('vi-VN')}đ</div>
+                    </div>
+                    <div class="sum-box">
+                        <div class="sum-lbl">Tổng ghi có (+)</div>
+                        <div class="sum-val" style="color:#047857;">+${totalCredit.toLocaleString('vi-VN')}đ</div>
+                    </div>
+                    <div class="sum-box">
+                        <div class="sum-lbl">Tổng ghi nợ (-)</div>
+                        <div class="sum-val" style="color:#dc2626;">-${totalDebit.toLocaleString('vi-VN')}đ</div>
+                    </div>
+                    <div class="sum-box">
+                        <div class="sum-lbl">Số dư cuối kỳ</div>
+                        <div class="sum-val" style="color:#0b5d3b;">${closingBalance.toLocaleString('vi-VN')}đ</div>
+                    </div>
+                </div>
+
+                <div class="body-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width:36px; text-align:center;">STT</th>
+                                <th style="width:130px; text-align:center;">Thời gian</th>
+                                <th style="width:96px; text-align:center;">Mã GD</th>
+                                <th style="text-align:left;">Diễn giải giao dịch</th>
+                                <th style="width:100px; text-align:right;">Ghi nợ (-)</th>
+                                <th style="width:100px; text-align:right;">Ghi có (+)</th>
+                                <th style="width:110px; text-align:right;">Số dư sau GD</th>
+                            </tr>
+                        </thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                </div>
+
+                <div class="foot">
+                    <span>Sao kê điện tử được khởi tạo tự động từ hệ thống DN Football.</span>
+                    <span>Đơn vị tiền tệ: VNĐ</span>
+                </div>
+            </div>
+            <script>window.onload = function(){ setTimeout(() => window.print(), 350); };<\/script>
+        </body>
+        </html>
+    `);
+    printWin.document.close();
+};
 
 // Hàm hỗ trợ render thông báo tại thẻ ví mà không cần load lại trang
 function showWalletAlert(message, isSuccess) {
