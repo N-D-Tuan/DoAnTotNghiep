@@ -6705,6 +6705,57 @@ let isForceUnlockedNextWeek = false;
 window.adminShiftCache = {};
 
 let adminSelectedScheduleClusterId = '';
+let adminScheduleClustersCache = [];
+
+// Helper lấy ngày hôm nay YYYY-MM-DD theo múi giờ Local
+function getLocalTodayYmdSchedule() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+// Helper lấy tên & địa chỉ Cụm sân đang thao tác (dùng cho tiêu đề PDF của cả Admin & Quản lý sân)
+async function getCurrentScheduleClusterInfo() {
+    const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
+    const isAdmin = currentUser.VaiTro === 'Admin';
+    const targetId = isAdmin
+        ? adminSelectedScheduleClusterId
+        : (currentUser.MaCumSan || currentUser.ID_CumSan || '');
+
+    if (isAdmin && adminScheduleClustersCache.length > 0) {
+        const found = adminScheduleClustersCache.find(c => String(c.MaCumSan || c.ID) === String(targetId));
+        if (found) {
+            return {
+                id: targetId,
+                name: found.TenCumSan || 'Cụm sân DN Football',
+                address: found.DiaChi || 'TP. Đà Nẵng'
+            };
+        }
+    }
+
+    if (!isAdmin && currentUser.cum_san?.TenCumSan) {
+        return {
+            id: targetId,
+            name: currentUser.cum_san.TenCumSan,
+            address: currentUser.cum_san.DiaChi || 'TP. Đà Nẵng'
+        };
+    }
+
+    if (targetId) {
+        try {
+            const res = await fetch(`${API_BASE_URL}/cum-san/${targetId}`);
+            const json = await res.json();
+            if (json.success && json.data) {
+                return {
+                    id: targetId,
+                    name: json.data.TenCumSan || 'Cụm sân DN Football',
+                    address: json.data.DiaChi || 'TP. Đà Nẵng'
+                };
+            }
+        } catch (e) {}
+    }
+
+    return { id: targetId, name: 'Cụm sân DN Football', address: 'TP. Đà Nẵng' };
+}
 
 async function renderLichLamViecAdmin() {
     document.querySelectorAll('.sidebar-nav a').forEach(a => a.classList.remove('active'));
@@ -6720,6 +6771,7 @@ async function renderLichLamViecAdmin() {
             const csRes = await fetch(`${API_BASE_URL}/cum-san`);
             const csJson = await csRes.json();
             const csList = csJson.data || [];
+            adminScheduleClustersCache = csList;
             if (!adminSelectedScheduleClusterId && csList.length > 0) {
                 adminSelectedScheduleClusterId = csList[0].MaCumSan || csList[0].ID;
             }
@@ -6745,11 +6797,11 @@ async function renderLichLamViecAdmin() {
         <div class="page-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px;">
             <div>
                 <h1 class="page-title">${isAdmin ? 'Giám sát Lịch trực & Điểm danh Cơ sở' : 'Xếp lịch làm việc'}</h1>
-                <p class="text-muted">${isAdmin ? 'Theo dõi lịch trực tuần hiện tại, tuần sau và tình hình điểm danh nhận ca của nhân sự từng cụm sân.' : 'Quản lý và điều phối nhân sự trực sân'}</p>
+                <p class="text-muted">${isAdmin ? 'Theo dõi lịch trực tuần hiện tại, tuần sau, tình hình điểm danh và xuất báo cáo từng cụm sân.' : 'Quản lý, điều phối nhân sự trực sân và xuất lịch / bảng công định kỳ'}</p>
             </div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
                 ${clusterSelectHtml}
-                ${!isAdmin ? `<button class="btn-outline-sm" style="color: var(--primary); border-color: var(--primary);" onclick="openCauHinhCaModal()"><i class="fa-solid fa-gear"></i> Cấu hình Ca làm việc</button>` : `<span style="background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; padding: 8px 14px; border-radius: 10px; font-size: 0.84rem; font-weight: 700;"><i class="fa-solid fa-eye"></i> Chế độ Giám sát (Chỉ xem)</span>`}
+                ${!isAdmin ? `<button class="btn-outline-sm" style="color: var(--primary); border-color: var(--primary);" onclick="openCauHinhCaModal()"><i class="fa-solid fa-gear"></i> Cấu hình Ca làm việc</button>` : `<span style="background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; padding: 8px 14px; border-radius: 10px; font-size: 0.84rem; font-weight: 700;"><i class="fa-solid fa-eye"></i> Chế độ Giám sát (Chỉ xem & Xuất)</span>`}
             </div>
         </div>
 
@@ -6764,10 +6816,15 @@ async function renderLichLamViecAdmin() {
             <div id="admin-cal-current" class="tab-pane active" style="padding: 0 20px 20px 20px;">
                 <div style="display: flex; gap: 20px; align-items: flex-start;">
                     <div style="flex: 1; min-width: 0;">
-                        ${!isAdmin ? `
-                        <div style="display: flex; justify-content: flex-end; margin-bottom: 15px;">
-                            <button id="btn-edit-current-week" class="btn-outline-sm" style="color: #f59e0b; border-color: #fcd34d;" onclick="toggleEditModeCurrentWeek()"><i class="fa-solid fa-pen-to-square"></i> Chỉnh sửa ca đột xuất</button>
-                        </div>` : ''}
+                        <div style="display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 15px;">
+                            <button type="button" class="btn-outline-sm" style="background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; cursor: pointer;" onclick="openExportScheduleModal()">
+                                <i class="fa-solid fa-file-pdf"></i> Xuất lịch làm việc
+                            </button>
+                            ${!isAdmin ? `
+                            <button id="btn-edit-current-week" class="btn-outline-sm" style="color: #f59e0b; border-color: #fcd34d; padding: 8px 14px;" onclick="toggleEditModeCurrentWeek()">
+                                <i class="fa-solid fa-pen-to-square"></i> Chỉnh sửa ca đột xuất
+                            </button>` : ''}
+                        </div>
                         <div id="grid-current-week">Đang tải...</div>
                     </div>
                     
@@ -6796,17 +6853,39 @@ async function renderLichLamViecAdmin() {
                 </div>
             </div>
 
-            <!-- LƯỚI 3: CHẤM CÔNG / BẢNG CÔNG (GIỮ NGUYÊN CỘT PHẠT / THƯỞNG) -->
+            <!-- LƯỚI 3: CHẤM CÔNG / BẢNG CÔNG -->
             <div id="admin-cal-chamcong" class="tab-pane" style="display: none; padding: 0 20px 20px 20px;">
-                <div style="display: flex; justify-content: space-between; margin-bottom: 20px;">
-                    <div style="display: flex; gap: 15px;">
-                        <input type="date" id="admin-cc-date" class="form-control" style="width: 200px;" onchange="loadAdminChamCongData()">
-                        <button class="btn-outline-sm" onclick="loadAdminChamCongData()"><i class="fa-solid fa-rotate-right"></i> Làm mới</button>
+                <!-- Thanh bộ lọc nâng cao + Nút Xuất bảng công -->
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; margin-bottom: 16px;">
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: 1;">
+                        <select id="admin-cc-mode" class="form-control" style="width: 165px; height: 38px; padding-top: 0; padding-bottom: 0; font-size: 0.86rem; font-weight: 600; background: #fff; cursor: pointer;" onchange="handleAdminCcModeChange(this.value)">
+                            <option value="day">Lọc theo ngày</option>
+                            <option value="range">Từ ngày đến ngày</option>
+                            <option value="month">Lọc theo tháng</option>
+                        </select>
+
+                        <div id="admin-cc-date-wrap" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;"></div>
+
+                        <select id="admin-cc-staff" class="form-control" style="width: 195px; height: 38px; padding-top: 0; padding-bottom: 0; font-size: 0.86rem; font-weight: 600; background: #fff; cursor: pointer;" onchange="adminCcFilterState.staffId = this.value; renderAdminChamCongTable();">
+                            <option value="all">Tất cả nhân viên</option>
+                        </select>
+
+                        <button type="button" class="btn-outline-sm" style="height: 38px; padding: 0 12px; background: #fff;" onclick="loadAdminChamCongData()">
+                            <i class="fa-solid fa-rotate-right"></i> Làm mới
+                        </button>
                     </div>
+
+                    <button type="button" class="btn-outline-sm" style="height: 38px; padding: 0 16px; background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" onclick="exportAdminChamCongPDF()">
+                        <i class="fa-solid fa-file-pdf"></i> Xuất bảng công
+                    </button>
                 </div>
+
+                <!-- Thanh tổng hợp nhanh công & lương theo kỳ đang lọc -->
+                <div id="admin-cc-summary-bar" style="display: none; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px;"></div>
+
                 <div class="table-responsive">
                     <table class="admin-table">
-                        <thead style="background: #F8FAFC;">
+                        <thead id="admin-cc-thead" style="background: #F8FAFC;">
                             <tr>
                                 <th>Nhân Viên</th>
                                 <th>Ca Làm Việc</th>
@@ -6831,6 +6910,10 @@ window.reloadAdminScheduleByCluster = function() {
     const currentTab = document.getElementById('admin-cal-current');
     const nextTab = document.getElementById('admin-cal-next');
     const ccTab = document.getElementById('admin-cal-chamcong');
+
+    if (typeof adminCcFilterState !== 'undefined') {
+        adminCcFilterState.staffId = 'all';
+    }
 
     if (currentTab && currentTab.style.display !== 'none') {
         loadAdminCalendarData(0, 'grid-current-week');
@@ -6866,7 +6949,7 @@ function switchAdminCalTab(tabId, element) {
         loadAdminCalendarData(1, 'grid-next-week');
         loadStaffRegistrationStatus();
     } else if (tabId === 'admin-cal-chamcong') {
-        document.getElementById('admin-cc-date').value = new Date(new Date().getTime() - new Date().getTimezoneOffset() * 60000).toISOString().substring(0, 10);
+        initAdminChamCongFilters();
         loadAdminChamCongData();
     } else {
         loadAdminCalendarData(0, 'grid-current-week');
@@ -8021,20 +8104,168 @@ window.cancelEditNextWeek = function() {
 };
 
 // ======================================================
-// MODULE: ADMIN - CHẤM CÔNG VÀ CHỐT LƯƠNG NHÂN VIÊN
+// MODULE: ADMIN - CHẤM CÔNG, LỌC NÂNG CAO & XUẤT BẢNG CÔNG / LỊCH LÀM VIỆC
 // ======================================================
 let currentChamCongData = [];
 let pendingQuickChotVangId = null;
+let adminCcFilterState = {
+    mode: 'day', // 'day' | 'range' | 'month'
+    day: '',
+    from: '',
+    to: '',
+    month: '',
+    staffId: 'all'
+};
+
+function getAdminScheduleMonthOptionsList(monthsBack = 12) {
+    const now = new Date();
+    const list = [];
+    for (let i = 0; i < monthsBack; i++) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        list.push({ value: `${yyyy}-${mm}`, label: `${mm}/${yyyy}` });
+    }
+    return list;
+}
+
+function initAdminChamCongFilters() {
+    const todayYmd = getLocalTodayYmdSchedule();
+    const [yyyy, mm] = todayYmd.split('-');
+
+    adminCcFilterState = {
+        mode: 'day',
+        day: todayYmd,
+        from: `${yyyy}-${mm}-01`,
+        to: todayYmd,
+        month: `${yyyy}-${mm}`,
+        staffId: 'all'
+    };
+
+    const modeEl = document.getElementById('admin-cc-mode');
+    if (modeEl) modeEl.value = 'day';
+    renderAdminCcDateInputs();
+}
+
+window.handleAdminCcModeChange = function(newMode) {
+    adminCcFilterState.mode = newMode;
+    renderAdminCcDateInputs();
+    loadAdminChamCongData();
+};
+
+function renderAdminCcDateInputs() {
+    const wrap = document.getElementById('admin-cc-date-wrap');
+    if (!wrap) return;
+
+    const mode = adminCcFilterState.mode;
+    if (mode === 'day') {
+        wrap.innerHTML = `
+            <input type="date" id="admin-cc-date" class="form-control" value="${adminCcFilterState.day}" style="width: 160px; height: 38px; padding-top: 0; padding-bottom: 0; font-size: 0.86rem; background: #fff;" onchange="adminCcFilterState.day = this.value; loadAdminChamCongData();">
+        `;
+    } else if (mode === 'range') {
+        wrap.innerHTML = `
+            <span style="font-size: 0.82rem; font-weight: 600; color: #64748b;">Từ</span>
+            <input type="date" id="admin-cc-from" class="form-control" value="${adminCcFilterState.from}" style="width: 148px; height: 38px; padding-top: 0; padding-bottom: 0; font-size: 0.85rem; background: #fff;" onchange="handleAdminCcRangeChange()">
+            <span style="font-size: 0.82rem; font-weight: 600; color: #64748b;">đến</span>
+            <input type="date" id="admin-cc-to" class="form-control" value="${adminCcFilterState.to}" style="width: 148px; height: 38px; padding-top: 0; padding-bottom: 0; font-size: 0.85rem; background: #fff;" onchange="handleAdminCcRangeChange()">
+        `;
+    } else if (mode === 'month') {
+        const months = getAdminScheduleMonthOptionsList(18);
+        wrap.innerHTML = `
+            <select id="admin-cc-month" class="form-control" style="width: 130px; height: 38px; padding-top: 0; padding-bottom: 0; font-size: 0.86rem; font-weight: 600; background: #fff; cursor: pointer;" onchange="adminCcFilterState.month = this.value; loadAdminChamCongData();">
+                ${months.map(m => `<option value="${m.value}" ${adminCcFilterState.month === m.value ? 'selected' : ''}>${m.label}</option>`).join('')}
+            </select>
+        `;
+    }
+}
+
+window.handleAdminCcRangeChange = function() {
+    const fromVal = document.getElementById('admin-cc-from')?.value || '';
+    const toVal = document.getElementById('admin-cc-to')?.value || '';
+    if (fromVal && toVal && fromVal > toVal) {
+        return showSystemModal('Khoảng ngày không hợp lệ', 'Ngày bắt đầu không được lớn hơn ngày kết thúc!', 'error');
+    }
+    adminCcFilterState.from = fromVal;
+    adminCcFilterState.to = toVal;
+    loadAdminChamCongData();
+};
+
+function getAdminCcDateRange() {
+    const mode = adminCcFilterState.mode;
+    if (mode === 'day') {
+        const d = adminCcFilterState.day || getLocalTodayYmdSchedule();
+        return { tuNgay: d, denNgay: d };
+    }
+    if (mode === 'range') {
+        const from = adminCcFilterState.from || getLocalTodayYmdSchedule();
+        const to = adminCcFilterState.to || from;
+        return { tuNgay: from, denNgay: to };
+    }
+    // mode === 'month'
+    const ym = adminCcFilterState.month || getLocalTodayYmdSchedule().substring(0, 7);
+    const [y, m] = ym.split('-').map(Number);
+    const lastDay = new Date(y, m, 0).getDate();
+    const mm = String(m).padStart(2, '0');
+    return {
+        tuNgay: `${y}-${mm}-01`,
+        denNgay: `${y}-${mm}-${String(lastDay).padStart(2, '0')}`
+    };
+}
+
+function getAdminCcPeriodLabel() {
+    const fmt = (ymd) => ymd ? ymd.split('-').reverse().join('/') : '--';
+    if (adminCcFilterState.mode === 'day') return `Ngày ${fmt(adminCcFilterState.day)}`;
+    if (adminCcFilterState.mode === 'range') return `Từ ${fmt(adminCcFilterState.from)} đến ${fmt(adminCcFilterState.to)}`;
+    const [y, m] = (adminCcFilterState.month || '').split('-');
+    return `Tháng ${m}/${y}`;
+}
+
+function calcShiftPayrollItem(item) {
+    const ca = item.ca_lam_viec || item.caLamViec || {};
+    const donGiaCa = item.CongViec === 'ThuNgan'
+        ? Number(ca.LuongThuNgan || 0)
+        : Number(ca.LuongPhucVu || 0);
+    const luongCoBan = (item.TrangThaiDiemDanh === 'DaLam') ? donGiaCa : 0;
+    const tienThuong = Number(item.TienThuong || 0);
+    const tienPhat = Number(item.TienPhat || 0);
+    const thucLinh = luongCoBan + tienThuong - tienPhat;
+    return { donGiaCa, luongCoBan, tienThuong, tienPhat, thucLinh };
+}
+
+function populateAdminCcStaffFilterDropdown(dataList) {
+    const selectEl = document.getElementById('admin-cc-staff');
+    if (!selectEl) return;
+
+    const staffMap = new Map();
+    dataList.forEach(item => {
+        const nvId = String(item.ID_NhanVien || item.nhan_vien?.ID || '');
+        const nvName = item.nhan_vien?.HoTen || 'Nhân viên';
+        if (nvId && !staffMap.has(nvId)) {
+            staffMap.set(nvId, nvName);
+        }
+    });
+
+    const entries = Array.from(staffMap.entries()).sort((a, b) => a[1].localeCompare(b[1], 'vi'));
+    if (adminCcFilterState.staffId !== 'all' && !staffMap.has(String(adminCcFilterState.staffId))) {
+        adminCcFilterState.staffId = 'all';
+    }
+
+    selectEl.innerHTML = `<option value="all">Tất cả nhân viên (${entries.length})</option>` +
+        entries.map(([id, name]) => `<option value="${id}" ${String(adminCcFilterState.staffId) === id ? 'selected' : ''}>${name}</option>`).join('');
+}
 
 async function loadAdminChamCongData() {
-    const dateInput = document.getElementById('admin-cc-date').value;
     const tbody = document.getElementById('admin-cc-tbody');
-    
-    if (!dateInput) return;
-    
-    tbody.innerHTML = `<tr><td colspan="5" class="text-center" style="padding:30px; text-align: center;"><i class="fa-solid fa-spinner fa-spin"></i> Đang tải dữ liệu chấm công...</td></tr>`;
-    
-    // Nếu là Admin đang giám sát lịch trực -> Truyền thêm id_cum_san của cơ sở đang chọn
+    if (!tbody) return;
+
+    if (!adminCcFilterState.day) {
+        initAdminChamCongFilters();
+    }
+
+    const { tuNgay, denNgay } = getAdminCcDateRange();
+    const colSpan = adminCcFilterState.mode === 'day' ? 5 : 6;
+    tbody.innerHTML = `<tr><td colspan="${colSpan}" class="text-center" style="padding:30px; text-align: center;"><i class="fa-solid fa-spinner fa-spin"></i> Đang tải dữ liệu chấm công...</td></tr>`;
+
     const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
     const isAdmin = currentUser.VaiTro === 'Admin';
     const clusterParam = (isAdmin && typeof adminSelectedScheduleClusterId !== 'undefined' && adminSelectedScheduleClusterId)
@@ -8042,81 +8273,149 @@ async function loadAdminChamCongData() {
         : '';
 
     try {
-        const response = await fetch(`${API_BASE_URL}/lich-lam-viec?tu_ngay=${dateInput}&den_ngay=${dateInput}${clusterParam}`);
+        const response = await fetch(`${API_BASE_URL}/lich-lam-viec?tu_ngay=${tuNgay}&den_ngay=${denNgay}${clusterParam}`);
         const res = await response.json();
-        
+
         if (res.success) {
-            // Lọc lấy các ca ĐÃ DUYỆT
             currentChamCongData = (res.data || []).filter(l => l.TrangThaiXepLich === 'DaDuyet');
+            populateAdminCcStaffFilterDropdown(currentChamCongData);
             renderAdminChamCongTable();
         }
     } catch (e) {
-        tbody.innerHTML = `<tr><td colspan="5" class="text-center text-danger">Lỗi kết nối máy chủ!</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="${colSpan}" class="text-center text-danger">Lỗi kết nối máy chủ!</td></tr>`;
     }
+}
+
+function getFilteredAdminChamCongList() {
+    const list = adminCcFilterState.staffId === 'all'
+        ? [...currentChamCongData]
+        : currentChamCongData.filter(item => String(item.ID_NhanVien) === String(adminCcFilterState.staffId));
+
+    return list.sort((a, b) => {
+        const dateCmp = String(a.NgayLam || '').localeCompare(String(b.NgayLam || ''));
+        if (dateCmp !== 0) return dateCmp;
+        const caA = a.ca_lam_viec || a.caLamViec;
+        const caB = b.ca_lam_viec || b.caLamViec;
+        if (!caA || !caB) return 0;
+        return caA.GioBatDau.localeCompare(caB.GioBatDau);
+    });
 }
 
 function renderAdminChamCongTable() {
     const tbody = document.getElementById('admin-cc-tbody');
+    const thead = document.getElementById('admin-cc-thead');
+    const summaryBar = document.getElementById('admin-cc-summary-bar');
+    if (!tbody) return;
+
     const now = new Date();
-    const selectedDate = document.getElementById('admin-cc-date').value;
+    const isMultiDay = adminCcFilterState.mode !== 'day';
     const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
     const isAdmin = currentUser.VaiTro === 'Admin';
-    
-    if (currentChamCongData.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="5" class="text-center text-muted" style="padding: 40px; text-align: center;">Ngày này không có ca làm việc nào.</td></tr>`;
+
+    if (thead) {
+        thead.innerHTML = `
+            <tr>
+                ${isMultiDay ? '<th style="width: 115px;">Ngày làm</th>' : ''}
+                <th>Nhân Viên</th>
+                <th>Ca Làm Việc</th>
+                <th>Trạng Thái</th>
+                <th style="text-align: right;">Phạt / Thưởng</th>
+                <th style="text-align: center;">${isAdmin ? 'Quyền hạn' : 'Hành động'}</th>
+            </tr>
+        `;
+    }
+
+    const filteredList = getFilteredAdminChamCongList();
+    const colSpan = isMultiDay ? 6 : 5;
+
+    // Cập nhật thanh tổng hợp nhanh
+    if (summaryBar) {
+        if (filteredList.length > 0) {
+            let caDaLam = 0, caVang = 0, tongThuong = 0, tongPhat = 0, tongThucLinh = 0;
+            filteredList.forEach(item => {
+                if (item.TrangThaiDiemDanh === 'DaLam') caDaLam++;
+                else if (item.TrangThaiDiemDanh === 'VangMat') caVang++;
+                const p = calcShiftPayrollItem(item);
+                tongThuong += p.tienThuong;
+                tongPhat += p.tienPhat;
+                tongThucLinh += p.thucLinh;
+            });
+
+            summaryBar.style.display = 'grid';
+            summaryBar.innerHTML = `
+                <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:10px 14px;">
+                    <div style="font-size:0.75rem; color:#166534; font-weight:600;">Ca có mặt / Tổng ca</div>
+                    <div style="font-size:1.05rem; font-weight:800; color:#047857; margin-top:2px;">${caDaLam} / ${filteredList.length} ca</div>
+                </div>
+                <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:10px 14px;">
+                    <div style="font-size:0.75rem; color:#991b1b; font-weight:600;">Ca vắng mặt</div>
+                    <div style="font-size:1.05rem; font-weight:800; color:#dc2626; margin-top:2px;">${caVang} ca</div>
+                </div>
+                <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:10px 14px;">
+                    <div style="font-size:0.75rem; color:#92400e; font-weight:600;">Thưởng (+) / Phạt (-)</div>
+                    <div style="font-size:0.95rem; font-weight:800; margin-top:3px;">
+                        <span style="color:#047857;">+${tongThuong.toLocaleString('vi-VN')}đ</span>
+                        <span style="color:#cbd5e1; margin:0 4px;">|</span>
+                        <span style="color:#dc2626;">-${tongPhat.toLocaleString('vi-VN')}đ</span>
+                    </div>
+                </div>
+                <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; padding:10px 14px;">
+                    <div style="font-size:0.75rem; color:#1e40af; font-weight:600;">Tổng Thực Lĩnh (Dự tính)</div>
+                    <div style="font-size:1.05rem; font-weight:800; color:#1d4ed8; margin-top:2px;">${tongThucLinh.toLocaleString('vi-VN')}đ</div>
+                </div>
+            `;
+        } else {
+            summaryBar.style.display = 'none';
+        }
+    }
+
+    if (filteredList.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="${colSpan}" class="text-center text-muted" style="padding: 40px; text-align: center;">Không có ca làm việc nào trong khoảng: ${getAdminCcPeriodLabel()}.</td></tr>`;
         return;
     }
 
     let html = '';
-    
-    // Sort dữ liệu theo thứ tự từ sáng đến tối
-    currentChamCongData.sort((a, b) => {
-        const caA = a.ca_lam_viec || a.caLamViec;
-        const caB = b.ca_lam_viec || b.caLamViec;
-        if(!caA || !caB) return 0;
-        return caA.GioBatDau.localeCompare(caB.GioBatDau);
-    });
-
-    currentChamCongData.forEach(item => {
+    filteredList.forEach(item => {
         const nv = item.nhan_vien || { HoTen: 'Không rõ' };
         const ca = item.ca_lam_viec || item.caLamViec;
-        if(!ca) return;
-        
-        const timeStr = `${ca.GioBatDau.substring(0,5)} - ${ca.GioKetThuc.substring(0,5)}`;
+        if (!ca) return;
+
+        const ngayLam = item.NgayLam || adminCcFilterState.day;
+        const ngayDisplay = ngayLam ? ngayLam.split('-').reverse().join('/') : '--';
+        const timeStr = `${ca.GioBatDau.substring(0, 5)} - ${ca.GioKetThuc.substring(0, 5)}`;
         const role = item.CongViec === 'ThuNgan' ? 'Thu Ngân' : 'Phục Vụ';
 
-        // Phân tích giờ giấc (Kiểm tra xem đã tới giờ nhân viên phải có mặt chưa)
         const [startH, startM] = ca.GioBatDau.split(':');
-        const [y, m, d] = selectedDate.split('-');
+        const [y, m, d] = ngayLam.split('-');
         const startTime = new Date(y, m - 1, d, startH, startM);
         const isPastStart = now > startTime;
 
         let statusHtml = '';
         let trStyle = '';
-        
+
         if (item.TrangThaiDiemDanh === 'DaLam') {
-            const treStr = item.SoPhutDiMuon > 0 ? `<br><small style="color: #ef4444;">Đi muộn ${formatMinutesToHours(item.SoPhutDiMuon)}</small>` : '';
-            statusHtml = `<span style="background: #d1fae5; color: #047857; padding: 4px 8px; border-radius: 4px; font-size: 0.85rem; font-weight: bold;"><i class="fa-solid fa-check"></i> Có mặt</span>${treStr}`;
+            const treStr = item.SoPhutDiMuon > 0
+                ? `<div style="margin-top: 3px;"><small style="color: #ef4444; white-space: nowrap;">Đi muộn ${formatMinutesToHours(item.SoPhutDiMuon)}</small></div>`
+                : '';
+            statusHtml = `<span style="background: #d1fae5; color: #047857; padding: 4px 10px; border-radius: 6px; font-size: 0.82rem; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;"><i class="fa-solid fa-check"></i> Có mặt</span>${treStr}`;
         } else if (item.TrangThaiDiemDanh === 'VangMat') {
-            statusHtml = `<span style="background: #fee2e2; color: #b91c1c; padding: 4px 8px; border-radius: 4px; font-size: 0.85rem; font-weight: bold;"><i class="fa-solid fa-xmark"></i> Vắng mặt</span>`;
+            statusHtml = `<span style="background: #fee2e2; color: #b91c1c; padding: 4px 10px; border-radius: 6px; font-size: 0.82rem; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;"><i class="fa-solid fa-xmark"></i> Vắng mặt</span>`;
             trStyle = 'background: #fef2f2;';
-        } else { // ChuaLam
+        } else {
             if (isPastStart) {
-                statusHtml = `<span style="background: #fef3c7; color: #b45309; padding: 4px 8px; border-radius: 4px; font-size: 0.85rem; font-weight: bold;"><i class="fa-solid fa-triangle-exclamation"></i> Trễ giờ / Chưa check-in</span>`;
+                statusHtml = `<span style="background: #fef3c7; color: #b45309; padding: 4px 10px; border-radius: 6px; font-size: 0.82rem; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;"><i class="fa-solid fa-triangle-exclamation"></i> Trễ giờ / Chưa check-in</span>`;
                 trStyle = 'background: #fffbeb;';
             } else {
-                statusHtml = `<span style="background: #f1f5f9; color: #64748b; padding: 4px 8px; border-radius: 4px; font-size: 0.85rem; font-weight: bold;">Chưa tới giờ</span>`;
+                statusHtml = `<span style="background: #f1f5f9; color: #64748b; padding: 4px 10px; border-radius: 6px; font-size: 0.82rem; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;">Chưa tới giờ</span>`;
             }
         }
 
-        // GIỮ NGUYÊN 100% HIỂN THỊ TIỀN PHẠT, TIỀN THƯỞNG VÀ LÝ DO ĐIỀU CHỈNH
         let thuongPhatHtml = '';
         if (item.TienPhat > 0) thuongPhatHtml += `<div style="color: #ef4444; font-size: 0.85rem; font-weight: bold; margin-bottom: 2px;">- ${Number(item.TienPhat).toLocaleString('vi-VN')}đ</div>`;
         if (item.TienThuong > 0) thuongPhatHtml += `<div style="color: #10b981; font-size: 0.85rem; font-weight: bold; margin-bottom: 2px;">+ ${Number(item.TienThuong).toLocaleString('vi-VN')}đ</div>`;
         if (item.LyDoDieuChinh) thuongPhatHtml += `<div style="font-size: 0.75rem; color: var(--text-muted); max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: inline-block; text-align: right;" title="${item.LyDoDieuChinh}">Lý do: ${item.LyDoDieuChinh}</div>`;
         if (!thuongPhatHtml) thuongPhatHtml = '<span style="color: #cbd5e1;">-</span>';
 
-        // Phân quyền nút chức năng: Admin chỉ xem, Quản lý sân được Chốt vắng & Chốt/Sửa công (Phạt/Thưởng)
         let actionBtn = '';
         if (isAdmin) {
             actionBtn = `<span style="font-size: 0.8rem; color: #64748b; font-weight: 600;"><i class="fa-solid fa-lock"></i> Chỉ xem</span>`;
@@ -8127,17 +8426,18 @@ function renderAdminChamCongTable() {
 
             if (item.TrangThaiDiemDanh === 'ChuaLam') {
                 actionBtn += `
-                    <button type="button" class="btn-outline-sm" style="color: #ef4444; border-color: #fecaca; background: #fef2f2; padding: 6px 12px; font-weight: 600; margin-right: 6px; cursor: pointer; transition: 0.2s;" onmouseover="this.style.background='#fee2e2'" onmouseout="this.style.background='#fef2f2'" onclick="openChotVangConfirmModal('${item.ID}', '${tenNV}', '${tenCa}', '${timeStr}')">
+                    <button type="button" class="btn-outline-sm" style="color: #ef4444; border-color: #fecaca; background: #fef2f2; padding: 6px 12px; font-weight: 600; margin-right: 6px; cursor: pointer; transition: 0.2s;" onmouseover="this.style.background='#fee2e2'" onmouseout="this.style.background='#fef2f2'" onclick="openChotVangConfirmModal('${item.ID}', '${tenNV}', '${tenCa}', '${timeStr}', '${ngayLam}')">
                         <i class="fa-solid fa-user-xmark"></i> Chốt vắng
                     </button>
                 `;
             }
-            
+
             actionBtn += `<button type="button" class="btn-outline-sm" style="padding: 6px 12px; font-weight: 600; cursor: pointer;" onclick='openModalChotCong(${itemJsonStr})'><i class="fa-solid fa-pen"></i> Chốt / Sửa công</button>`;
         }
 
         html += `
             <tr style="${trStyle}">
+                ${isMultiDay ? `<td style="font-weight: 700; color: #334155; white-space: nowrap;">${ngayDisplay}</td>` : ''}
                 <td>
                     <strong style="color: var(--text-dark);">${nv.HoTen}</strong>
                     <div style="font-size: 0.8rem; color: var(--text-muted);">[${role}]</div>
@@ -8146,18 +8446,18 @@ function renderAdminChamCongTable() {
                     <strong style="color: var(--primary);">${ca.TenCa}</strong>
                     <div style="font-size: 0.85rem; color: var(--text-muted);"><i class="fa-regular fa-clock"></i> ${timeStr}</div>
                 </td>
-                <td>${statusHtml}</td>
+                <td style="white-space: nowrap;">${statusHtml}</td>
                 <td style="text-align: right;">${thuongPhatHtml}</td>
                 <td style="text-align: center; white-space: nowrap;">${actionBtn}</td>
             </tr>
         `;
     });
-    
+
     tbody.innerHTML = html;
 }
 
 // 1. Mở Modal Xác nhận trước khi gọi quickChotVangMat
-window.openChotVangConfirmModal = function(id, tenNhanVien = 'Nhân viên', tenCa = 'Ca làm', timeStr = '') {
+window.openChotVangConfirmModal = function(id, tenNhanVien = 'Nhân viên', tenCa = 'Ca làm', timeStr = '', ngayLam = '') {
     pendingQuickChotVangId = id;
 
     let modal = document.getElementById('admin-chot-vang-confirm-modal');
@@ -8172,7 +8472,7 @@ window.openChotVangConfirmModal = function(id, tenNhanVien = 'Nhân viên', tenC
         document.body.appendChild(modal);
     }
 
-    const ngayChon = document.getElementById('admin-cc-date')?.value || '';
+    const ngayChon = ngayLam || adminCcFilterState.day || '';
     const dateDisplay = ngayChon ? ngayChon.split('-').reverse().join('/') : 'hôm nay';
 
     modal.innerHTML = `
@@ -8212,7 +8512,7 @@ window.closeChotVangConfirmModal = function() {
     pendingQuickChotVangId = null;
 };
 
-// 2. Gọi API PUT /api/lich-lam-viec/{id}/chot-cong để chốt Vắng mặt sau khi xác nhận
+// 2. Gọi API PUT /api/lich-lam-viec/{id}/chot-cong để chốt Vắng mặt
 window.quickChotVangMat = async function(id) {
     if (!id) return;
 
@@ -8233,7 +8533,7 @@ window.quickChotVangMat = async function(id) {
             body: JSON.stringify({
                 trang_thai_diem_danh: 'VangMat',
                 ly_do_dieu_chinh: 'Quản lý chốt vắng mặt do không nhận ca.',
-                tien_phat: 0 
+                tien_phat: 0
             })
         });
         const data = await response.json();
@@ -8253,13 +8553,13 @@ window.quickChotVangMat = async function(id) {
         } else {
             showSystemModal("Lỗi", data.message || "Không thể chốt vắng mặt!", "error");
         }
-    } catch(e) {
+    } catch (e) {
         closeChotVangConfirmModal();
         showSystemModal("Lỗi", "Lỗi kết nối máy chủ!", "error");
     }
 };
 
-// Mở Modal Sửa Công chi tiết (Hộp thoại tuỳ chỉnh)
+// Mở Modal Sửa Công chi tiết
 window.openModalChotCong = function(item) {
     let modal = document.getElementById('modal-chot-cong');
     if (!modal) {
@@ -8318,21 +8618,21 @@ window.openModalChotCong = function(item) {
         `;
         document.body.appendChild(modal);
     }
-    
-    // Đổ dữ liệu vào Modal
+
     const nv = item.nhan_vien || { HoTen: '' };
     const ca = item.ca_lam_viec || item.caLamViec;
-    
-    document.getElementById('cc-modal-info').innerText = `${nv.HoTen} - ${ca.TenCa} (${ca.GioBatDau.substring(0,5)})`;
+    const ngayFmt = item.NgayLam ? ` — ${item.NgayLam.split('-').reverse().join('/')}` : '';
+
+    document.getElementById('cc-modal-info').innerText = `${nv.HoTen} - ${ca.TenCa} (${ca.GioBatDau.substring(0, 5)})${ngayFmt}`;
     document.getElementById('cc-modal-id').value = item.ID;
     document.getElementById('cc-modal-status').value = item.TrangThaiDiemDanh;
     document.getElementById('cc-modal-dimuon').value = item.SoPhutDiMuon || 0;
     document.getElementById('cc-modal-phat').value = item.TienPhat || 0;
     document.getElementById('cc-modal-thuong').value = item.TienThuong || 0;
     document.getElementById('cc-modal-lydo').value = item.LyDoDieuChinh || '';
-    
+
     modal.style.display = 'flex';
-}
+};
 
 window.executeChotCong = async function(e) {
     const id = document.getElementById('cc-modal-id').value;
@@ -8362,7 +8662,6 @@ window.executeChotCong = async function(e) {
         if (response.ok && data.success) {
             document.getElementById('modal-chot-cong').style.display = 'none';
             showSystemModal("Thành công", "Đã lưu bảng chấm công.", "success");
-            // 1. Cập nhật lại mảng data Local
             const itemIndex = currentChamCongData.findIndex(item => String(item.ID) === String(id));
             if (itemIndex > -1) {
                 currentChamCongData[itemIndex].TrangThaiDiemDanh = status;
@@ -8370,23 +8669,20 @@ window.executeChotCong = async function(e) {
                 currentChamCongData[itemIndex].TienPhat = Number(phat);
                 currentChamCongData[itemIndex].TienThuong = Number(thuong);
                 currentChamCongData[itemIndex].LyDoDieuChinh = lydo;
-                
-                // 2. Gọi lại hàm render chỉ vẽ bảng từ Data Local (Bỏ qua Fetch API)
                 renderAdminChamCongTable();
             } else {
-                // Đề phòng lỗi mảng cục bộ, fall back về cách cũ
                 loadAdminChamCongData();
             }
         } else {
             showSystemModal("Lỗi", data.message, "error");
         }
-    } catch(e) {
+    } catch (e) {
         showSystemModal("Lỗi mạng", "Vui lòng kiểm tra lại kết nối.", "error");
     } finally {
         btn.innerHTML = 'Lưu công';
         btn.disabled = false;
     }
-}
+};
 
 function formatMinutesToHours(minutes) {
     if (!minutes || minutes <= 0) return '';
@@ -8395,6 +8691,671 @@ function formatMinutesToHours(minutes) {
     const remainMinutes = minutes % 60;
     return remainMinutes === 0 ? `${hours}h` : `${hours}h${remainMinutes}p`;
 }
+
+// ======================================================
+// XUẤT PDF 1: XUẤT LỊCH LÀM VIỆC (TUẦN HIỆN TẠI, CÁC TUẦN TRƯỚC HOẶC THEO THÁNG)
+// ======================================================
+window.openExportScheduleModal = async function() {
+    const clusterInfo = await getCurrentScheduleClusterInfo();
+
+    let modal = document.getElementById('admin-export-schedule-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'admin-export-schedule-modal';
+        modal.className = 'modal-overlay';
+        modal.style.cssText = 'display: none; z-index: 10020; align-items: center; justify-content: center;';
+        modal.onclick = function(e) {
+            if (e.target === modal) modal.style.display = 'none';
+        };
+        document.body.appendChild(modal);
+    }
+
+    // Sinh danh sách Tuần hiện tại + 12 tuần trước (chặn tuyệt đối tuần sau)
+    const weekOptionsHtml = [];
+    for (let offset = 0; offset >= -12; offset--) {
+        const wDates = getWeekDatesAdmin(offset);
+        const labelPrefix = offset === 0 ? 'Tuần hiện tại' : (offset === -1 ? 'Tuần trước' : `${Math.abs(offset)} tuần trước`);
+        const endYear = wDates[6].dbDate.substring(0, 4);
+        weekOptionsHtml.push(`<option value="${offset}">${labelPrefix} (${wDates[0].display} - ${wDates[6].display}/${endYear})</option>`);
+    }
+
+    const monthOptions = getAdminScheduleMonthOptionsList(12);
+    const currentWeekSunday = getWeekDatesAdmin(0)[6].dbDate.split('-').reverse().join('/');
+
+    modal.innerHTML = `
+        <div class="modal-content" style="max-width: 470px; width: 92%; padding: 0; border-radius: 16px; overflow: hidden; background: #fff;">
+            <div style="padding: 16px 22px; background: linear-gradient(135deg, #0b5d3b 0%, #15803d 100%); color: #fff; display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <h3 style="margin: 0; font-size: 1.12rem; font-weight: 800;"><i class="fa-solid fa-file-pdf" style="color: #fde047; margin-right: 8px;"></i>Xuất Lịch Làm Việc</h3>
+                    <div style="font-size: 0.8rem; opacity: 0.92; margin-top: 2px;">Cơ sở: <strong>${clusterInfo.name}</strong></div>
+                </div>
+                <i class="fa-solid fa-xmark" style="cursor: pointer; font-size: 1.2rem;" onclick="document.getElementById('admin-export-schedule-modal').style.display='none'"></i>
+            </div>
+
+            <div style="padding: 20px 22px;">
+                <div class="form-group" style="margin-bottom: 14px;">
+                    <label style="font-size: 0.86rem; font-weight: 700; color: #0f172a; margin-bottom: 6px; display: block;">Chọn phạm vi xuất lịch</label>
+                    <select id="exp-sched-mode" class="form-control" style="font-weight: 600; height: 40px;" onchange="toggleExportScheduleMode(this.value)">
+                        <option value="week">Xuất theo Tuần (Tuần hiện tại hoặc các tuần trước)</option>
+                        <option value="month">Xuất theo Tháng (Từ tháng hiện tại về trước)</option>
+                    </select>
+                </div>
+
+                <div id="exp-sched-week-box" class="form-group" style="margin-bottom: 14px;">
+                    <label style="font-size: 0.86rem; font-weight: 700; color: #0f172a; margin-bottom: 6px; display: block;">Chọn tuần cần xuất</label>
+                    <select id="exp-sched-week-offset" class="form-control" style="font-weight: 600; height: 40px;">
+                        ${weekOptionsHtml.join('')}
+                    </select>
+                </div>
+
+                <div id="exp-sched-month-box" class="form-group" style="display: none; margin-bottom: 14px;">
+                    <label style="font-size: 0.86rem; font-weight: 700; color: #0f172a; margin-bottom: 6px; display: block;">Chọn tháng cần xuất</label>
+                    <select id="exp-sched-month-val" class="form-control" style="font-weight: 600; height: 40px;">
+                        ${monthOptions.map(m => `<option value="${m.value}">${m.label}</option>`).join('')}
+                    </select>
+                </div>
+
+                <div style="background: #fffbeb; border: 1px solid #fde68a; border-left: 4px solid #f59e0b; border-radius: 8px; padding: 10px 12px; font-size: 0.8rem; color: #92400e; line-height: 1.5;">
+                    <i class="fa-solid fa-circle-info"></i> Chỉ xuất các ca <strong>đã chốt (Đã duyệt)</strong>. Không xuất lịch các tuần sau chưa chốt (tối đa đến hết Chủ nhật tuần này: <strong>${currentWeekSunday}</strong>).
+                </div>
+            </div>
+
+            <div style="padding: 14px 22px; background: #f8fafc; border-top: 1px solid #e2e8f0; display: flex; justify-content: flex-end; gap: 10px;">
+                <button type="button" class="btn-outline" style="width: auto; padding: 9px 18px;" onclick="document.getElementById('admin-export-schedule-modal').style.display='none'">Hủy bỏ</button>
+                <button type="button" id="btn-exec-export-schedule" class="btn-primary" style="width: auto; padding: 9px 22px; background: #1d4ed8; border-color: #1d4ed8; font-weight: 700;" onclick="executeExportSchedulePDF()">
+                    <i class="fa-solid fa-print" style="margin-right: 6px;"></i> Xuất PDF / In lịch
+                </button>
+            </div>
+        </div>
+    `;
+
+    modal.style.display = 'flex';
+};
+
+window.toggleExportScheduleMode = function(mode) {
+    const wBox = document.getElementById('exp-sched-week-box');
+    const mBox = document.getElementById('exp-sched-month-box');
+    if (wBox) wBox.style.display = (mode === 'week') ? 'block' : 'none';
+    if (mBox) mBox.style.display = (mode === 'month') ? 'block' : 'none';
+};
+
+function buildMonthWeekBlocks(ymStr, maxAllowedYmd) {
+    const [y, m] = ymStr.split('-').map(Number);
+    const pad = n => String(n).padStart(2, '0');
+    const lastDay = new Date(y, m, 0).getDate();
+    const monthEndYmd = `${y}-${pad(m)}-${pad(lastDay)}`;
+    const effectiveEndYmd = (monthEndYmd > maxAllowedYmd) ? maxAllowedYmd : monthEndYmd;
+    const monthStartYmd = `${y}-${pad(m)}-01`;
+
+    if (effectiveEndYmd < monthStartYmd) return { blocks: [], effectiveEndYmd };
+
+    const blocks = [];
+    let curr = new Date(`${monthStartYmd}T00:00:00`);
+    const endD = new Date(`${effectiveEndYmd}T00:00:00`);
+
+    while (curr <= endD) {
+        // Tìm Chủ nhật của tuần chứa curr (nhưng không vượt quá endD)
+        const dow = curr.getDay(); // 0=CN, 1=T2..6=T7
+        const daysToSunday = dow === 0 ? 0 : (7 - dow);
+        let blockEnd = new Date(curr);
+        blockEnd.setDate(curr.getDate() + daysToSunday);
+        if (blockEnd > endD) blockEnd = new Date(endD);
+
+        const dates = [];
+        for (let d = new Date(curr); d <= blockEnd; d.setDate(d.getDate() + 1)) {
+            const yyyy = d.getFullYear();
+            const mm = pad(d.getMonth() + 1);
+            const dd = pad(d.getDate());
+            dates.push({
+                dbDate: `${yyyy}-${mm}-${dd}`,
+                display: `${dd}/${mm}`,
+                dayName: ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'][d.getDay()]
+            });
+        }
+        blocks.push(dates);
+
+        curr = new Date(blockEnd);
+        curr.setDate(curr.getDate() + 1);
+    }
+
+    return { blocks, effectiveEndYmd, wasTrimmed: monthEndYmd > maxAllowedYmd };
+}
+
+window.executeExportSchedulePDF = async function() {
+    const mode = document.getElementById('exp-sched-mode')?.value || 'week';
+    const btn = document.getElementById('btn-exec-export-schedule');
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang tổng hợp...';
+    }
+
+    try {
+        const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
+        const isAdmin = currentUser.VaiTro === 'Admin';
+        const clusterInfo = await getCurrentScheduleClusterInfo();
+        const clusterParam = (isAdmin && clusterInfo.id) ? `&id_cum_san=${clusterInfo.id}` : '';
+        const currentWeekSundayYmd = getWeekDatesAdmin(0)[6].dbDate;
+
+        let weekBlocks = [];
+        let periodTitle = '';
+        let trimmedNote = '';
+
+        if (mode === 'week') {
+            const offset = Number(document.getElementById('exp-sched-week-offset')?.value || 0);
+            if (offset > 0) {
+                return showSystemModal('Không hợp lệ', 'Không thể xuất lịch của tuần sau khi chưa chốt!', 'error');
+            }
+            const dates = getWeekDatesAdmin(offset);
+            weekBlocks = [dates];
+            const yEnd = dates[6].dbDate.substring(0, 4);
+            periodTitle = `Tuần từ ${dates[0].display} đến ${dates[6].display}/${yEnd}`;
+        } else {
+            const ymVal = document.getElementById('exp-sched-month-val')?.value || getLocalTodayYmdSchedule().substring(0, 7);
+            const [y, m] = ymVal.split('-');
+            const built = buildMonthWeekBlocks(ymVal, currentWeekSundayYmd);
+            weekBlocks = built.blocks;
+            periodTitle = `Tháng ${m}/${y}`;
+            if (built.wasTrimmed) {
+                trimmedNote = `Dữ liệu tính đến hết tuần hiện tại (${built.effectiveEndYmd.split('-').reverse().join('/')}) — chưa bao gồm các tuần sau chưa chốt.`;
+            }
+        }
+
+        if (weekBlocks.length === 0) {
+            return showSystemModal('Thông báo', 'Không có dữ liệu lịch trong khoảng thời gian này!', 'error');
+        }
+
+        // Gọi API song song cho từng tuần để đảm bảo lấy đúng cấu hình ca của từng tuần
+        const fetchedBlocks = await Promise.all(weekBlocks.map(async (dates) => {
+            const tuNgay = dates[0].dbDate;
+            const denNgay = dates[dates.length - 1].dbDate;
+            const [caRes, lichRes] = await Promise.all([
+                fetch(`${API_BASE_URL}/ca-lam-viec?tu_ngay=${tuNgay}&den_ngay=${denNgay}${clusterParam}`).then(r => r.json()),
+                fetch(`${API_BASE_URL}/lich-lam-viec?tu_ngay=${tuNgay}&den_ngay=${denNgay}${clusterParam}`).then(r => r.json())
+            ]);
+            const caList = caRes.data || [];
+            const lichApproved = (lichRes.data || []).filter(l => l.TrangThaiXepLich === 'DaDuyet');
+            return { dates, caList, lichApproved };
+        }));
+
+        // Tổng hợp số ca của từng nhân viên
+        const staffStatsMap = new Map();
+        let totalApprovedShifts = 0;
+
+        fetchedBlocks.forEach(blk => {
+            blk.lichApproved.forEach(s => {
+                totalApprovedShifts++;
+                const nvId = String(s.ID_NhanVien || '');
+                const nvName = s.nhan_vien?.HoTen || 'Nhân viên';
+                if (!staffStatsMap.has(nvId)) {
+                    staffStatsMap.set(nvId, { name: nvName, tn: 0, pv: 0, total: 0 });
+                }
+                const st = staffStatsMap.get(nvId);
+                if (s.CongViec === 'ThuNgan') st.tn++;
+                else st.pv++;
+                st.total++;
+            });
+        });
+
+        const blocksHtml = fetchedBlocks.map((blk, bIdx) => {
+            const { dates, caList, lichApproved } = blk;
+            const rangeLabel = `Tuần ${bIdx + 1}: ${dates[0].display} - ${dates[dates.length - 1].display}/${dates[dates.length - 1].dbDate.substring(0, 4)}`;
+
+            const rowsHtml = caList.length === 0
+                ? `<tr><td colspan="${dates.length + 1}" style="text-align:center; color:#64748b; padding:12px;">Chưa có cấu hình ca trong tuần này.</td></tr>`
+                : caList.map(ca => {
+                    const timeStr = (ca.GioBatDau && ca.GioKetThuc) ? `${ca.GioBatDau.substring(0, 5)} - ${ca.GioKetThuc.substring(0, 5)}` : '';
+                    const cellsHtml = dates.map(d => {
+                        const cellShifts = lichApproved.filter(l => String(l.ID_CaLamViec) === String(ca.ID) && l.NgayLam === d.dbDate);
+                        if (cellShifts.length === 0) {
+                            return `<td style="text-align:center; color:#94a3b8; font-style:italic; font-size:11px;">Trống</td>`;
+                        }
+                        const itemsHtml = cellShifts.map(s => {
+                            const roleTag = s.CongViec === 'ThuNgan'
+                                ? `<span style="background:#dbeafe; color:#1d4ed8; padding:1px 5px; border-radius:4px; font-size:10px; font-weight:700;">TN</span>`
+                                : `<span style="background:#f1f5f9; color:#334155; padding:1px 5px; border-radius:4px; font-size:10px; font-weight:700;">PV</span>`;
+                            const note = s.GhiChu ? ` <span style="color:#64748b; font-size:10.5px;">(${s.GhiChu})</span>` : '';
+                            return `<div style="display:flex; justify-content:space-between; align-items:center; gap:4px; padding:3px 0; border-bottom:1px dashed #e2e8f0;">
+                                <span style="font-weight:600; color:#0f172a; font-size:11.5px;">${s.nhan_vien?.HoTen || 'N/A'}${note}</span>
+                                ${roleTag}
+                            </div>`;
+                        }).join('');
+                        return `<td style="vertical-align:top; padding:5px 7px;">${itemsHtml}</td>`;
+                    }).join('');
+
+                    return `
+                        <tr>
+                            <td style="background:#f8fafc; font-weight:700; text-align:center; width:115px;">
+                                <div>${ca.TenCa}</div>
+                                <div style="font-size:10.5px; color:#475569; font-weight:500; margin-top:2px;">${timeStr}</div>
+                            </td>
+                            ${cellsHtml}
+                        </tr>
+                    `;
+                }).join('');
+
+            return `
+                <div class="week-block">
+                    ${weekBlocks.length > 1 ? `<div class="week-title">${rangeLabel}</div>` : ''}
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width:115px; text-align:center;">CA LÀM</th>
+                                ${dates.map(d => `<th style="text-align:center;">${d.dayName}<br><span style="font-weight:500; font-size:11px; color:#475569;">${d.display}</span></th>`).join('')}
+                            </tr>
+                        </thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                </div>
+            `;
+        }).join('');
+
+        const staffSummaryRows = Array.from(staffStatsMap.values())
+            .sort((a, b) => b.total - a.total)
+            .map((st, idx) => `
+                <tr>
+                    <td style="text-align:center;">${idx + 1}</td>
+                    <td><strong>${st.name}</strong></td>
+                    <td style="text-align:center;">${st.tn}</td>
+                    <td style="text-align:center;">${st.pv}</td>
+                    <td style="text-align:center; font-weight:800; color:#0b5d3b;">${st.total} ca</td>
+                </tr>
+            `).join('');
+
+        document.getElementById('admin-export-schedule-modal').style.display = 'none';
+
+        const printWin = window.open('', '_blank', 'width=1080,height=780');
+        if (!printWin) return showSystemModal('Cảnh báo', 'Vui lòng cho phép mở cửa sổ Pop-up để in / lưu PDF!', 'error');
+
+        const exportedAt = new Date().toLocaleString('vi-VN');
+        printWin.document.write(`
+            <!DOCTYPE html>
+            <html lang="vi">
+            <head>
+                <meta charset="UTF-8">
+                <title>Lịch làm việc - ${clusterInfo.name} (${periodTitle})</title>
+                <style>
+                    @page { size: A4 landscape; margin: 12mm; }
+                    body { font-family: Arial, sans-serif; color: #0f172a; margin: 18px; font-size: 12px; line-height: 1.4; }
+                    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #0b5d3b; padding-bottom: 10px; margin-bottom: 14px; }
+                    .brand { font-size: 15px; font-weight: 800; color: #0b5d3b; text-transform: uppercase; }
+                    .title { font-size: 18px; font-weight: 800; text-align: right; text-transform: uppercase; color: #0f172a; }
+                    .meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 14px; margin-bottom: 14px; font-size: 12px; }
+                    .note-bar { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 7px 12px; border-radius: 6px; margin-bottom: 12px; font-size: 11.5px; }
+                    .week-block { margin-bottom: 16px; page-break-inside: avoid; }
+                    .week-title { font-weight: 800; color: #0b5d3b; font-size: 13px; margin-bottom: 6px; text-transform: uppercase; }
+                    table { width: 100%; border-collapse: collapse; }
+                    th, td { border: 1px solid #cbd5e1; padding: 6px 7px; }
+                    th { background: #f1f5f9; font-weight: 700; color: #0f172a; }
+                    .summary-wrap { margin-top: 16px; max-width: 560px; page-break-inside: avoid; }
+                    .sign-row { display: flex; justify-content: flex-end; gap: 70px; margin-top: 26px; padding-right: 20px; text-align: center; page-break-inside: avoid; }
+                    .sign-row > div { min-width: 210px; }
+                    @media print { body { margin: 0; } }
+                </style>
+            </head>
+            <body>
+                <div class="header">
+                    <div>
+                        <div class="brand">HỆ THỐNG SÂN BÓNG ĐÁ DN FOOTBALL</div>
+                        <div style="margin-top:3px; color:#334155;">Cơ sở: <strong>${clusterInfo.name}</strong></div>
+                        <div style="color:#64748b; font-size:11.5px;">Địa chỉ: ${clusterInfo.address}</div>
+                    </div>
+                    <div>
+                        <div class="title">LỊCH LÀM VIỆC NHÂN SỰ</div>
+                        <div style="text-align:right; margin-top:3px;">Kỳ lịch: <strong style="color:#0b5d3b;">${periodTitle}</strong></div>
+                        <div style="text-align:right; color:#64748b; font-size:11px;">Ngày xuất: ${exportedAt}</div>
+                    </div>
+                </div>
+
+                <div class="meta">
+                    <div><strong>Người xuất:</strong> ${currentUser.HoTen || 'Quản lý'} (${isAdmin ? 'Admin' : 'Quản lý sân'})</div>
+                    <div><strong>Tổng lượt phân công:</strong> ${totalApprovedShifts} ca đã chốt</div>
+                    <div><strong>Chú thích:</strong> <strong>[TN]</strong> Thu Ngân &bull; <strong>[PV]</strong> Phục Vụ</div>
+                </div>
+
+                ${trimmedNote ? `<div class="note-bar"><strong>Lưu ý:</strong> ${trimmedNote}</div>` : ''}
+
+                ${blocksHtml}
+
+                ${staffSummaryRows ? `
+                <div class="summary-wrap">
+                    <div class="week-title">Tổng hợp số ca phân công theo nhân sự</div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width:45px; text-align:center;">STT</th>
+                                <th style="text-align:left;">Họ và tên nhân sự</th>
+                                <th style="width:95px; text-align:center;">Ca Thu Ngân</th>
+                                <th style="width:95px; text-align:center;">Ca Phục Vụ</th>
+                                <th style="width:95px; text-align:center;">Tổng ca</th>
+                            </tr>
+                        </thead>
+                        <tbody>${staffSummaryRows}</tbody>
+                    </table>
+                </div>` : ''}
+
+                <div class="sign-row">
+                    ${isAdmin ? `
+                        <div>
+                            <strong>Xác nhận Quản lý cơ sở</strong><br>
+                            <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                        </div>
+                        <div>
+                            <strong>Admin hệ thống (Người xuất)</strong><br>
+                            <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                            <div style="margin-top:48px; font-weight:700;">${currentUser.HoTen || ''}</div>
+                        </div>
+                    ` : `
+                        <div>
+                            <strong>Quản lý cơ sở (Người lập)</strong><br>
+                            <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                            <div style="margin-top:48px; font-weight:700;">${currentUser.HoTen || ''}</div>
+                        </div>
+                        <div>
+                            <strong>Xác nhận của Admin</strong><br>
+                            <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                        </div>
+                    `}
+                </div>
+
+                <script>window.onload = function(){ setTimeout(() => window.print(), 350); };<\/script>
+            </body>
+            </html>
+        `);
+        printWin.document.close();
+    } catch (e) {
+        showSystemModal('Lỗi', 'Không thể tổng hợp dữ liệu xuất lịch làm việc!', 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fa-solid fa-print" style="margin-right: 6px;"></i> Xuất PDF / In lịch';
+        }
+    }
+};
+
+// ======================================================
+// XUẤT PDF 2: XUẤT BẢNG CHẤM CÔNG & TỔNG HỢP LƯƠNG (TÍNH ĐỦ LƯƠNG CA + THƯỞNG - PHẠT)
+// ======================================================
+window.exportAdminChamCongPDF = async function() {
+    const filteredList = getFilteredAdminChamCongList();
+    if (!filteredList || filteredList.length === 0) {
+        return showSystemModal('Không có dữ liệu', `Không có ca làm việc nào trong khoảng (${getAdminCcPeriodLabel()}) để xuất bảng công!`, 'error');
+    }
+
+    const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
+    const isAdmin = currentUser.VaiTro === 'Admin';
+    const clusterInfo = await getCurrentScheduleClusterInfo();
+    const periodLabel = getAdminCcPeriodLabel();
+    const exportedAt = new Date().toLocaleString('vi-VN');
+
+    const staffSelect = document.getElementById('admin-cc-staff');
+    const staffScopeLabel = (adminCcFilterState.staffId === 'all')
+        ? 'Tất cả nhân sự trong kỳ'
+        : (staffSelect?.options[staffSelect.selectedIndex]?.text || 'Nhân viên');
+
+    // 1. Tổng hợp công & lương theo từng Nhân viên
+    const staffSummaryMap = new Map();
+    let grandCaDaLam = 0, grandCaVang = 0, grandCaChuaLam = 0;
+    let grandLuongCB = 0, grandThuong = 0, grandPhat = 0, grandThucLinh = 0;
+
+    filteredList.forEach(item => {
+        const nvId = String(item.ID_NhanVien || item.nhan_vien?.ID || '');
+        const nvName = item.nhan_vien?.HoTen || 'Không rõ';
+        const nvPhone = item.nhan_vien?.SoDienThoai || '';
+        const p = calcShiftPayrollItem(item);
+
+        if (!staffSummaryMap.has(nvId)) {
+            staffSummaryMap.set(nvId, {
+                name: nvName,
+                phone: nvPhone,
+                caTN: 0,
+                caPV: 0,
+                caVang: 0,
+                caChuaLam: 0,
+                phutDiMuon: 0,
+                luongCB: 0,
+                thuong: 0,
+                phat: 0,
+                thucLinh: 0
+            });
+        }
+        const st = staffSummaryMap.get(nvId);
+
+        if (item.TrangThaiDiemDanh === 'DaLam') {
+            grandCaDaLam++;
+            if (item.CongViec === 'ThuNgan') st.caTN++;
+            else st.caPV++;
+            st.phutDiMuon += Number(item.SoPhutDiMuon || 0);
+        } else if (item.TrangThaiDiemDanh === 'VangMat') {
+            grandCaVang++;
+            st.caVang++;
+        } else {
+            grandCaChuaLam++;
+            st.caChuaLam++;
+        }
+
+        st.luongCB += p.luongCoBan;
+        st.thuong += p.tienThuong;
+        st.phat += p.tienPhat;
+        st.thucLinh += p.thucLinh;
+
+        grandLuongCB += p.luongCoBan;
+        grandThuong += p.tienThuong;
+        grandPhat += p.tienPhat;
+        grandThucLinh += p.thucLinh;
+    });
+
+    const summaryRowsHtml = Array.from(staffSummaryMap.values())
+        .sort((a, b) => b.thucLinh - a.thucLinh || a.name.localeCompare(b.name, 'vi'))
+        .map((st, idx) => `
+            <tr>
+                <td style="text-align:center;">${idx + 1}</td>
+                <td>
+                    <strong>${st.name}</strong>
+                    ${st.phone ? `<div style="font-size:10.5px; color:#64748b;">${st.phone}</div>` : ''}
+                </td>
+                <td style="text-align:center;">${st.caTN}</td>
+                <td style="text-align:center;">${st.caPV}</td>
+                <td style="text-align:center; color:${st.caVang > 0 ? '#dc2626' : '#64748b'}; font-weight:${st.caVang > 0 ? '700' : '400'};">${st.caVang}</td>
+                <td style="text-align:center; color:${st.phutDiMuon > 0 ? '#d97706' : '#64748b'};">${st.phutDiMuon > 0 ? formatMinutesToHours(st.phutDiMuon) : '0'}</td>
+                <td style="text-align:right; font-weight:600;">${st.luongCB.toLocaleString('vi-VN')}đ</td>
+                <td style="text-align:right; color:#047857; font-weight:600;">${st.thuong > 0 ? '+' + st.thuong.toLocaleString('vi-VN') + 'đ' : '0đ'}</td>
+                <td style="text-align:right; color:#dc2626; font-weight:600;">${st.phat > 0 ? '-' + st.phat.toLocaleString('vi-VN') + 'đ' : '0đ'}</td>
+                <td style="text-align:right; font-weight:800; color:#0b5d3b; background:#f0fdf4;">${st.thucLinh.toLocaleString('vi-VN')}đ</td>
+            </tr>
+        `).join('');
+
+    // 2. Bảng chi tiết từng ca làm việc
+    const detailRowsHtml = filteredList.map((item, idx) => {
+        const nvName = item.nhan_vien?.HoTen || 'Không rõ';
+        const ca = item.ca_lam_viec || item.caLamViec || {};
+        const timeStr = (ca.GioBatDau && ca.GioKetThuc) ? `${ca.GioBatDau.substring(0, 5)} - ${ca.GioKetThuc.substring(0, 5)}` : '';
+        const role = item.CongViec === 'ThuNgan' ? 'Thu Ngân' : 'Phục Vụ';
+        const ngayFmt = item.NgayLam ? item.NgayLam.split('-').reverse().join('/') : '--';
+        const p = calcShiftPayrollItem(item);
+
+        let stBadge = '<span style="color:#64748b;">Chưa chấm</span>';
+        if (item.TrangThaiDiemDanh === 'DaLam') stBadge = '<span style="color:#047857; font-weight:700;">Có mặt</span>';
+        else if (item.TrangThaiDiemDanh === 'VangMat') stBadge = '<span style="color:#dc2626; font-weight:700;">Vắng mặt</span>';
+
+        const diMuonStr = item.SoPhutDiMuon > 0 ? formatMinutesToHours(item.SoPhutDiMuon) : '-';
+        let tpParts = [];
+        if (p.tienThuong > 0) tpParts.push(`<span style="color:#047857; font-weight:700;">+${p.tienThuong.toLocaleString('vi-VN')}đ</span>`);
+        if (p.tienPhat > 0) tpParts.push(`<span style="color:#dc2626; font-weight:700;">-${p.tienPhat.toLocaleString('vi-VN')}đ</span>`);
+        const tpHtml = tpParts.length > 0 ? tpParts.join('<br>') : '<span style="color:#94a3b8;">-</span>';
+
+        return `
+            <tr>
+                <td style="text-align:center;">${idx + 1}</td>
+                <td style="text-align:center; white-space:nowrap;">${ngayFmt}</td>
+                <td><strong>${nvName}</strong></td>
+                <td>
+                    <strong>${ca.TenCa || ''}</strong> (${role})<br>
+                    <span style="font-size:10.5px; color:#64748b;">${timeStr}</span>
+                </td>
+                <td style="text-align:center;">${stBadge}</td>
+                <td style="text-align:center; color:${item.SoPhutDiMuon > 0 ? '#dc2626' : '#64748b'};">${diMuonStr}</td>
+                <td style="text-align:right; white-space:nowrap;">${p.luongCoBan.toLocaleString('vi-VN')}đ</td>
+                <td style="text-align:right; white-space:nowrap;">${tpHtml}</td>
+                <td style="text-align:right; font-weight:700; color:#0f172a; white-space:nowrap;">${p.thucLinh.toLocaleString('vi-VN')}đ</td>
+                <td style="font-size:11px; color:#475569;">${item.LyDoDieuChinh || '-'}</td>
+            </tr>
+        `;
+    }).join('');
+
+    const printWin = window.open('', '_blank', 'width=1100,height=800');
+    if (!printWin) return showSystemModal('Cảnh báo', 'Vui lòng cho phép mở cửa sổ Pop-up để in / lưu PDF!', 'error');
+
+    printWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="vi">
+        <head>
+            <meta charset="UTF-8">
+            <title>Bảng chấm công & Lương - ${clusterInfo.name} (${periodLabel})</title>
+            <style>
+                @page { size: A4 landscape; margin: 12mm; }
+                body { font-family: Arial, sans-serif; color: #0f172a; margin: 18px; font-size: 12px; line-height: 1.4; }
+                .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #0b5d3b; padding-bottom: 10px; margin-bottom: 14px; }
+                .brand { font-size: 15px; font-weight: 800; color: #0b5d3b; text-transform: uppercase; }
+                .title { font-size: 18px; font-weight: 800; text-align: right; text-transform: uppercase; color: #0f172a; }
+                .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 20px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 9px 14px; margin-bottom: 14px; font-size: 12px; }
+                .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+                .kpi { border: 1px solid #cbd5e1; border-left: 4px solid #0b5d3b; border-radius: 6px; padding: 9px 12px; background: #fff; }
+                .kpi-lbl { font-size: 10.5px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+                .kpi-val { font-size: 15px; font-weight: 800; margin-top: 3px; }
+                .kpi-sub { font-size: 10.5px; color: #475569; margin-top: 2px; }
+                .sec-title { font-size: 13px; font-weight: 800; color: #0b5d3b; text-transform: uppercase; margin: 16px 0 7px 0; }
+                table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px; }
+                th, td { border: 1px solid #cbd5e1; padding: 6px 7px; vertical-align: middle; }
+                th { background: #f1f5f9; font-weight: 700; color: #0f172a; }
+                .total-row td { background: #ecfdf5; font-weight: 800; color: #065f46; }
+                .sign-row { display: flex; justify-content: flex-end; gap: 70px; margin-top: 26px; padding-right: 20px; text-align: center; page-break-inside: avoid; }
+                .sign-row > div { min-width: 210px; }
+                @media print { body { margin: 0; } }
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <div>
+                    <div class="brand">HỆ THỐNG SÂN BÓNG ĐÁ DN FOOTBALL</div>
+                    <div style="margin-top:3px; color:#334155;">Cơ sở: <strong>${clusterInfo.name}</strong></div>
+                    <div style="color:#64748b; font-size:11.5px;">Địa chỉ: ${clusterInfo.address}</div>
+                </div>
+                <div>
+                    <div class="title">BẢNG CHẤM CÔNG & TỔNG HỢP LƯƠNG</div>
+                    <div style="text-align:right; margin-top:3px;">Kỳ bảng công: <strong style="color:#0b5d3b;">${periodLabel}</strong></div>
+                    <div style="text-align:right; color:#64748b; font-size:11px;">Ngày xuất: ${exportedAt}</div>
+                </div>
+            </div>
+
+            <div class="meta">
+                <div><strong>Người xuất báo cáo:</strong> ${currentUser.HoTen || 'Quản lý'} (${isAdmin ? 'Admin hệ thống' : 'Quản lý cụm sân'})</div>
+                <div><strong>Phạm vi nhân sự:</strong> ${staffScopeLabel}</div>
+                <div><strong>Tổng số bản ghi ca:</strong> ${filteredList.length} ca (Có mặt: ${grandCaDaLam} &bull; Vắng: ${grandCaVang} &bull; Chưa chấm: ${grandCaChuaLam})</div>
+                <div><strong>Công thức lương:</strong> Thực lĩnh = Lương ca cơ bản (chỉ tính ca Có mặt) + Thưởng - Phạt</div>
+            </div>
+
+            <div class="kpi-grid">
+                <div class="kpi">
+                    <div class="kpi-lbl">Tổng ca đã làm</div>
+                    <div class="kpi-val" style="color:#0b5d3b;">${grandCaDaLam} / ${filteredList.length} ca</div>
+                    <div class="kpi-sub">Vắng mặt: ${grandCaVang} ca</div>
+                </div>
+                <div class="kpi" style="border-left-color:#2563eb;">
+                    <div class="kpi-lbl">Tổng lương cơ bản</div>
+                    <div class="kpi-val" style="color:#1d4ed8;">${grandLuongCB.toLocaleString('vi-VN')}đ</div>
+                    <div class="kpi-sub">Theo đơn giá ca Thu ngân / Phục vụ</div>
+                </div>
+                <div class="kpi" style="border-left-color:#d97706;">
+                    <div class="kpi-lbl">Điều chỉnh Thưởng / Phạt</div>
+                    <div class="kpi-val">
+                        <span style="color:#047857;">+${grandThuong.toLocaleString('vi-VN')}đ</span> / <span style="color:#dc2626;">-${grandPhat.toLocaleString('vi-VN')}đ</span>
+                    </div>
+                    <div class="kpi-sub">Tổng cộng trên tất cả các ca</div>
+                </div>
+                <div class="kpi" style="border-left-color:#16a34a; background:#f0fdf4;">
+                    <div class="kpi-lbl" style="color:#166534;">Tổng Thực Lĩnh</div>
+                    <div class="kpi-val" style="color:#047857; font-size:16.5px;">${grandThucLinh.toLocaleString('vi-VN')}đ</div>
+                    <div class="kpi-sub">Số tiền chi trả cho kỳ công này</div>
+                </div>
+            </div>
+
+            <div class="sec-title">1. Bảng tổng hợp công & lương theo nhân sự (${staffSummaryMap.size} nhân sự)</div>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:36px; text-align:center;">STT</th>
+                        <th style="text-align:left;">Họ và tên</th>
+                        <th style="width:65px; text-align:center;">Ca TN</th>
+                        <th style="width:65px; text-align:center;">Ca PV</th>
+                        <th style="width:55px; text-align:center;">Vắng</th>
+                        <th style="width:72px; text-align:center;">Đi muộn</th>
+                        <th style="width:105px; text-align:right;">Lương cơ bản</th>
+                        <th style="width:92px; text-align:right;">Thưởng (+)</th>
+                        <th style="width:92px; text-align:right;">Phạt (-)</th>
+                        <th style="width:112px; text-align:right;">Thực lĩnh</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${summaryRowsHtml}
+                    <tr class="total-row">
+                        <td colspan="6" style="text-align:right;">TỔNG CỘNG TOÀN KỲ:</td>
+                        <td style="text-align:right;">${grandLuongCB.toLocaleString('vi-VN')}đ</td>
+                        <td style="text-align:right;">+${grandThuong.toLocaleString('vi-VN')}đ</td>
+                        <td style="text-align:right;">-${grandPhat.toLocaleString('vi-VN')}đ</td>
+                        <td style="text-align:right; font-size:13px;">${grandThucLinh.toLocaleString('vi-VN')}đ</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <div class="sec-title">2. Chi tiết chấm công từng ca làm việc (${filteredList.length} ca)</div>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:34px; text-align:center;">STT</th>
+                        <th style="width:78px; text-align:center;">Ngày làm</th>
+                        <th style="width:130px; text-align:left;">Nhân viên</th>
+                        <th style="width:140px; text-align:left;">Ca làm & Vị trí</th>
+                        <th style="width:76px; text-align:center;">Điểm danh</th>
+                        <th style="width:64px; text-align:center;">Đi muộn</th>
+                        <th style="width:88px; text-align:right;">Lương ca</th>
+                        <th style="width:88px; text-align:right;">Thưởng / Phạt</th>
+                        <th style="width:90px; text-align:right;">Thực lĩnh</th>
+                        <th style="text-align:left;">Ghi chú / Lý do</th>
+                    </tr>
+                </thead>
+                <tbody>${detailRowsHtml}</tbody>
+            </table>
+
+            <div class="sign-row">
+                ${isAdmin ? `
+                    <div>
+                        <strong>Xác nhận Quản lý cơ sở</strong><br>
+                        <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                    </div>
+                    <div>
+                        <strong>Admin hệ thống (Người xuất)</strong><br>
+                        <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                        <div style="margin-top:48px; font-weight:700;">${currentUser.HoTen || ''}</div>
+                    </div>
+                ` : `
+                    <div>
+                        <strong>Quản lý cơ sở (Người lập)</strong><br>
+                        <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                        <div style="margin-top:48px; font-weight:700;">${currentUser.HoTen || ''}</div>
+                    </div>
+                    <div>
+                        <strong>Xác nhận của Admin</strong><br>
+                        <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                    </div>
+                `}
+            </div>
+
+            <script>window.onload = function(){ setTimeout(() => window.print(), 350); };<\/script>
+        </body>
+        </html>
+    `);
+    printWin.document.close();
+};
 
 // ======================================================
 // XUẤT HÓA ĐƠN ĐẶT SÂN & HỦY TOÀN BỘ HÓA ĐƠN (QUẢN LÝ SÂN & NHÂN VIÊN)
