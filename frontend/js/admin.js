@@ -3152,7 +3152,8 @@ function renderDSTable(invoiceGroups) {
         const tongHD = hdObj ? Number(hdObj.TongTien ?? hdObj.TongTienSan) : allMatchesInInvoice.reduce((s, d) => s + Number(d.TongTien), 0);
         const cocHD = (hdObj && hdObj.TienDaCoc !== undefined) ? Number(hdObj.TienDaCoc) : allMatchesInInvoice.reduce((s, d) => s + Number(d.TienCoc), 0);
         const trangThaiHD = group.trangThaiHoaDon || getInvoiceStatusAdmin(hdObj, allMatchesInInvoice);
-        const conPhaiThuHD = (trangThaiHD === 'DaHuy') ? 0 : Math.max(0, tongHD - cocHD);
+        const conPhaiThuHD = (trangThaiHD === 'DaHuy' || trangThaiHD === 'HoanThanh' || trangThaiHD === 'KhongDen') ? 0 : Math.max(0, tongHD - cocHD);
+        const daThanhToanDu100 = (trangThaiHD !== 'DaHuy' && tongHD > 0 && cocHD >= tongHD);
 
         let hdBadgeColor = '#6b7280', hdBadgeBg = '#f3f4f6', hdViStatus = trangThaiHD;
         if (trangThaiHD === 'DaCoc') { hdBadgeColor = '#b45309'; hdBadgeBg = '#fef3c7'; hdViStatus = 'Đã cọc'; }
@@ -3183,8 +3184,8 @@ function renderDSTable(invoiceGroups) {
                                 <span style="font-size: 0.84rem; color: #0f172a; white-space: nowrap;">Khách: <strong>${tenKhach}</strong> (${sdtKhach})</span>
                                 <span style="font-size: 0.81rem; color: #475569;">
                                     &bull; Tổng HĐ (${allMatchesInInvoice.length} trận${hiddenItems.length > 0 ? `, hiện ${matchedItems.length}` : ''}): <strong style="color:#0f172a;">${tongHD.toLocaleString('vi-VN')}đ</strong>
-                                    | Cọc: <strong style="color:#047857;">${cocHD.toLocaleString('vi-VN')}đ</strong>
-                                    | Còn thu: <strong style="color:#ea580c; font-size:0.84rem; background:#fff7ed; padding:2px 7px; border-radius:6px; border:1px solid #fed7aa; white-space: nowrap;">${conPhaiThuHD.toLocaleString('vi-VN')}đ</strong>
+                                    | ${daThanhToanDu100 ? 'Đã TT 100%:' : 'Cọc:'} <strong style="color:#047857;">${cocHD.toLocaleString('vi-VN')}đ</strong>
+                                    | Còn thu: <strong style="color:${conPhaiThuHD > 0 ? '#ea580c' : '#047857'}; font-size:0.84rem; background:${conPhaiThuHD > 0 ? '#fff7ed' : '#ecfdf5'}; padding:2px 7px; border-radius:6px; border:1px solid ${conPhaiThuHD > 0 ? '#fed7aa' : '#a7f3d0'}; white-space: nowrap;">${conPhaiThuHD.toLocaleString('vi-VN')}đ</strong>
                                 </span>
                             </div>
                             <div style="display: flex; gap: 6px; align-items: center; flex-shrink: 0; white-space: nowrap; margin-left: auto;">
@@ -3476,7 +3477,8 @@ window.openConfirmStatusActionAdmin = function(trangThai) {
     // Lưu tạm để hàm confirmFinalStatusAdmin quy đổi chính xác khi gửi API
     window._adminIncidentCalc = { giaSauKM, tongCaGomVAT, tienCoc, conThuThucTe };
 
-    const incidentDiscountHtml = (isComplete && isQuanLy && item) ? `
+    const daTraDu100 = (conThuThucTe === 0 && tienCoc > 0);
+    const incidentDiscountHtml = (isComplete && isQuanLy && item && !daTraDu100) ? `
         <div style="text-align: left; margin-bottom: 18px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 12px 14px;">
             <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 700; color: #92400e; font-size: 0.88rem; margin: 0;">
                 <input type="checkbox" id="adm-incident-toggle" onchange="toggleAdminIncidentDiscountBox()" style="width: 16px; height: 16px; accent-color: #ea580c;">
@@ -3524,8 +3526,10 @@ window.openConfirmStatusActionAdmin = function(trangThai) {
             </h3>
             <p style="color: #64748b; font-size: 0.9rem; line-height: 1.5; margin-bottom: 16px;">
                 ${isComplete
-                    ? 'Xác nhận khách đã hoàn thành trận đấu và thanh toán đủ phần còn lại tại sân?'
-                    : 'Xác nhận khách không đến nhận sân (vé sẽ chuyển sang Không đến và giữ lại tiền cọc)?'}
+                    ? (daTraDu100
+                        ? 'Khách đã <strong style="color:#047857;">thanh toán đủ 100% hóa đơn</strong> (Còn thu tại sân: <strong>0đ</strong>). Xác nhận chốt Hoàn thành trận đấu này?'
+                        : 'Xác nhận khách đã hoàn thành trận đấu và thanh toán đủ phần còn lại tại sân?')
+                    : 'Xác nhận khách không đến nhận sân (vé sẽ chuyển sang Không đến và giữ lại toàn bộ số tiền khách đã thanh toán)?'}
             </p>
             ${incidentDiscountHtml}
             <div style="display: flex; gap: 10px; justify-content: center;">
@@ -9472,8 +9476,10 @@ window.printAdminBookingInvoice = async function(maHoaDon) {
             .filter(d => d.TrangThai !== 'DaHuy')
             .reduce((s, d) => s + Number(d.TienCoc || 0), 0);
 
+        const daThanhToanDuTruoc = (hd.TrangThai !== 'DaHuy' && tongTien > 0 && tienCoc >= tongTien);
         const daTatToanXong = (hd.TrangThai === 'HoanThanh') ||
-            (listDatSan.length > 0 && !listDatSan.some(d => d.TrangThai === 'DaCoc') && listDatSan.some(d => d.TrangThai === 'HoanThanh'));
+            (listDatSan.length > 0 && !listDatSan.some(d => d.TrangThai === 'DaCoc') && listDatSan.some(d => d.TrangThai === 'HoanThanh')) ||
+            daThanhToanDuTruoc;
         const tienThanhToanTaiSan = Math.max(0, tongTien - tienCoc);
         const conPhaiThu = (hd.TrangThai === 'DaHuy' || daTatToanXong) ? 0 : tienThanhToanTaiSan;
 
@@ -9557,10 +9563,10 @@ window.printAdminBookingInvoice = async function(maHoaDon) {
                             ${soTienGiam > 0 ? `<div class="sum-row" style="color:#2563eb;"><span>Chiết khấu khuyến mãi (${kmObj ? kmObj.TenKhuyenMai : 'Voucher'}):</span><strong>-${soTienGiam.toLocaleString('vi-VN')}đ</strong></div>` : ''}
                             <div class="sum-row" style="color:#475569;"><span>Thuế GTGT (VAT 8%):</span><strong>+${thueVAT.toLocaleString('vi-VN')}đ</strong></div>
                             <div class="sum-row" style="border-top:1px solid #cbd5e1; padding-top:7px;"><span><strong>Tổng cộng giá trị Hóa đơn:</strong></span><strong>${tongTien.toLocaleString('vi-VN')}đ</strong></div>
-                            <div class="sum-row" style="color:#047857;"><span>Tiền cọc đã thanh toán:</span><strong>${tienCoc.toLocaleString('vi-VN')}đ</strong></div>
+                            <div class="sum-row" style="color:#047857;"><span>${daThanhToanDuTruoc ? 'Đã thanh toán trước (100%):' : 'Tiền cọc đã thanh toán:'}</span><strong>${tienCoc.toLocaleString('vi-VN')}đ</strong></div>
                             ${daTatToanXong ? `
-                                <div class="sum-row" style="color:#047857;"><span>Đã thanh toán tại sân:</span><strong>${tienThanhToanTaiSan.toLocaleString('vi-VN')}đ</strong></div>
-                                <div class="sum-row" style="border-top:2px solid #0f172a; padding-top:10px; color:#0b5d3b; font-size:15px;"><strong>CÒN PHẢI THU:</strong><strong>0đ (Đã tất toán)</strong></div>
+                                ${tienThanhToanTaiSan > 0 ? `<div class="sum-row" style="color:#047857;"><span>Đã thanh toán tại sân:</span><strong>${tienThanhToanTaiSan.toLocaleString('vi-VN')}đ</strong></div>` : ''}
+                                <div class="sum-row" style="border-top:2px solid #0f172a; padding-top:10px; color:#0b5d3b; font-size:15px;"><strong>CÒN PHẢI THU:</strong><strong>0đ (${daThanhToanDuTruoc ? 'Đã thanh toán đủ 100%' : 'Đã tất toán'})</strong></div>
                             ` : `
                                 <div class="sum-row" style="border-top:2px solid #0f172a; padding-top:10px; color:#e11d48; font-size:15px;"><strong>CÒN THU TẠI SÂN:</strong><strong>${conPhaiThu.toLocaleString('vi-VN')}đ</strong></div>
                             `}
@@ -10317,10 +10323,12 @@ function renderAdminPromosTable(data) {
         const safeJson = JSON.stringify(km).replace(/'/g, "\\'");
         const safeTenKM = (km.TenKhuyenMai || '').replace(/'/g, "\\'");
 
-        // Quản lý sân chỉ được Sửa/Xóa mã của Cụm sân mình; với mã Toàn hệ thống hoặc Voucher đền bù chỉ được xem
+        // Quản lý sân được Sửa/Xóa mã của Cụm sân mình VÀ Voucher đền bù cá nhân thuộc chính Cụm sân mình
         let canModify = true;
         if (isQuanLy) {
-            if (phamVi !== 'CUM_SAN' || String(km.ma_cum_san_ap_dung || km.nguoi_dung?.MaCumSan) !== myCumSan) {
+            const isOwnClusterPromo = (phamVi === 'CUM_SAN' && String(km.ma_cum_san_ap_dung || km.nguoi_dung?.MaCumSan) === myCumSan);
+            const isOwnCompensationVoucher = (phamVi === 'KHACH_HANG' && String(km.ma_cum_san_ap_dung || '') === myCumSan);
+            if (!isOwnClusterPromo && !isOwnCompensationVoucher) {
                 canModify = false;
             }
         }
@@ -10552,14 +10560,29 @@ window.openPromoModal = async function(km = null) {
             </div>
         `;
     } else {
-        scopeSectionHtml = `
-            <div class="form-group">
-                <label>Phạm vi áp dụng khuyến mãi</label>
-                <input type="text" class="form-control" value="Áp dụng riêng cho Cụm sân của bạn" disabled style="background: #f1f5f9; font-weight: 600; color: var(--primary);">
-                <input type="hidden" id="km-phamvi" value="CUM_SAN">
-                <input type="hidden" id="km-cumsan-manager" value="${myManagerId}">
-            </div>
-        `;
+        const isEditingCompVoucher = Boolean(km && (km.pham_vi === 'KHACH_HANG' || (km.MaNguoiDung && km.nguoi_dung?.VaiTro === 'KhachHang')));
+        if (isEditingCompVoucher) {
+            const tenKhach = km.nguoi_dung?.HoTen || km.MaNguoiDung;
+            const sdtKhach = km.nguoi_dung?.SoDienThoai ? ` - ${km.nguoi_dung.SoDienThoai}` : '';
+            const tenCS = km.ten_cum_san_ap_dung || 'Cụm sân của bạn';
+            scopeSectionHtml = `
+                <div class="form-group">
+                    <label>Phạm vi áp dụng khuyến mãi</label>
+                    <input type="text" class="form-control" value="Voucher đền bù cá nhân: ${tenKhach}${sdtKhach} (${tenCS})" disabled style="background: #faf5ff; font-weight: 600; color: #7e22ce; border-color: #e9d5ff;">
+                    <input type="hidden" id="km-phamvi" value="KHACH_HANG">
+                    <input type="hidden" id="km-nguoidung" value="${km.MaNguoiDung}">
+                </div>
+            `;
+        } else {
+            scopeSectionHtml = `
+                <div class="form-group">
+                    <label>Phạm vi áp dụng khuyến mãi</label>
+                    <input type="text" class="form-control" value="Áp dụng riêng cho Cụm sân của bạn" disabled style="background: #f1f5f9; font-weight: 600; color: var(--primary);">
+                    <input type="hidden" id="km-phamvi" value="CUM_SAN">
+                    <input type="hidden" id="km-cumsan-manager" value="${myManagerId}">
+                </div>
+            `;
+        }
     }
 
     modal.innerHTML = `
@@ -11265,6 +11288,8 @@ function calculateAdminInvoiceAfterReschedule(newSlotPrice) {
     const tongHoaDonMoi = tienSauGiam + thueVATMoi + tongCocKhongDen;
     const conThuTaiSanMoi = Math.max(0, tongHoaDonMoi - tongDaCoc);
 
+    const tienHoanChenhLech = Math.max(0, tongDaCoc - tongHoaDonMoi);
+
     return {
         tongTienSanGocMoi,
         soTienGiam,
@@ -11272,7 +11297,8 @@ function calculateAdminInvoiceAfterReschedule(newSlotPrice) {
         tongHoaDonMoi,
         tongDaCoc,
         conThuTaiSanMoi,
-        isInvalidBelowDeposit: tongHoaDonMoi < tongDaCoc
+        tienHoanChenhLech,
+        isInvalidBelowDeposit: false
     };
 }
 
@@ -11314,7 +11340,15 @@ function renderAdminReschedulePriceSummary() {
                 <span style="font-weight: 700; color: #0f172a;">Còn thu tại sân (Đã tính chênh lệch):</span>
                 <strong style="color: #ea580c; font-size: 1.08rem;">${calc.conThuTaiSanMoi.toLocaleString('vi-VN')}đ</strong>
             </div>
-            ${calc.isInvalidBelowDeposit ? `<div style="margin-top:6px; color:#dc2626; font-weight:700; font-size:0.82rem;"><i class="fa-solid fa-triangle-exclamation"></i> Tổng hóa đơn mới thấp hơn số tiền khách đã cọc!</div>` : ''}
+            ${calc.tienHoanChenhLech > 0 ? `
+                <div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:#ecfdf5; border:1px solid #6ee7b7; color:#047857; font-weight:700; font-size:0.84rem;">
+                    <i class="fa-solid fa-rotate-left"></i> ${
+                        item.ID_NguoiDung
+                            ? `Hoàn chênh lệch <strong>+${calc.tienHoanChenhLech.toLocaleString('vi-VN')}đ</strong> tự động về Ví khách hàng!`
+                            : `Cần hoàn trực tiếp tiền chênh lệch <strong>+${calc.tienHoanChenhLech.toLocaleString('vi-VN')}đ</strong> cho khách vãng lai (Hệ thống sẽ gửi Email xác nhận)!`
+                    }
+                </div>
+            ` : ''}
         </div>
     `;
 }
@@ -11349,15 +11383,6 @@ window.openAdminRescheduleConfirmModal = function() {
     if (!adminRescheduleState.booking || !adminRescheduleState.selectedKhungGioId) return;
 
     const calc = calculateAdminInvoiceAfterReschedule(adminRescheduleState.selectedPrice);
-    if (calc.isInvalidBelowDeposit) {
-        const alertBox = document.getElementById('admin-reschedule-alert');
-        if (alertBox) {
-            alertBox.textContent = 'Tổng tiền hóa đơn sau khi đổi không được nhỏ hơn số tiền khách đã đặt cọc!';
-            alertBox.className = 'modal-alert error';
-            alertBox.style.display = 'block';
-        }
-        return;
-    }
 
     const item = adminRescheduleState.booking;
     const oldPitchName = item.san_bong ? item.san_bong.TenSan : 'Sân';
@@ -11389,7 +11414,10 @@ window.openAdminRescheduleConfirmModal = function() {
                 <div><span style="color:#64748b;">Lịch cũ:</span> <strong>${oldPitchName}</strong> &bull; ${oldTimeStr} (${oldDateStr})</div>
                 <div style="color:#059669;"><span style="color:#64748b;">Lịch mới:</span> <strong>${newPitchName} &bull; ${newTimeStr} (${newDateStr})</strong></div>
                 <div><span style="color:#64748b;">Đơn giá khung giờ mới:</span> <strong>${adminRescheduleState.selectedPrice.toLocaleString('vi-VN')}đ</strong></div>
-                <div style="border-top:1px dashed #cbd5e1; margin-top:6px; padding-top:6px;"><span style="color:#64748b;">Còn thu tại sân (HĐ):</span> <strong style="color:#ea580c;">${calc.conThuTaiSanMoi.toLocaleString('vi-VN')}đ</strong></div>
+                ${calc.tienHoanChenhLech > 0
+                    ? `<div style="border-top:1px dashed #cbd5e1; margin-top:6px; padding-top:6px;"><span style="color:#64748b;">${item.ID_NguoiDung ? 'Hoàn chênh lệch về Ví:' : 'Hoàn trực tiếp cho khách:'}</span> <strong style="color:#047857;">+${calc.tienHoanChenhLech.toLocaleString('vi-VN')}đ</strong></div>`
+                    : `<div style="border-top:1px dashed #cbd5e1; margin-top:6px; padding-top:6px;"><span style="color:#64748b;">Còn thu tại sân (HĐ):</span> <strong style="color:#ea580c;">${calc.conThuTaiSanMoi.toLocaleString('vi-VN')}đ</strong></div>`
+                }
             </div>
 
             <div style="display: flex; gap: 12px; justify-content: center;">

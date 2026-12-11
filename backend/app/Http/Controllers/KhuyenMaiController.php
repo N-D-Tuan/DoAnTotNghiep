@@ -58,6 +58,35 @@ class KhuyenMaiController extends Controller
     }
 
     /**
+     * Trích xuất Mã cụm sân từ thẻ ẩn [CUM:...] trong MoTa của Voucher đền bù
+     */
+    private function layMaCumSanDenBu($km): ?string
+    {
+        if ($km && preg_match('/\[CUM:([^\]]+)\]/', (string) $km->MoTa, $m)) {
+            return trim($m[1]);
+        }
+        return null;
+    }
+
+    /**
+     * Kiểm tra Quản lý sân có quyền Sửa / Xóa mã khuyến mãi này không:
+     * - Mã riêng của Cụm sân mình (MaNguoiDung là QuanLySan cùng MaCumSan)
+     * - Hoặc Voucher đền bù cá nhân gắn thẻ [CUM:{MaCumSan}] thuộc đúng Cụm sân mình
+     */
+    private function quanLyCoQuyenThaoTac($km, $userDangNhap): bool
+    {
+        $nd = $km->nguoiDung;
+        $laMaCumSanCuaMinh = $km->MaNguoiDung && $nd && $nd->VaiTro === 'QuanLySan'
+            && (string) $nd->MaCumSan === (string) $userDangNhap->MaCumSan;
+
+        $maCumDenBu = $this->layMaCumSanDenBu($km);
+        $laVoucherDenBuCuaMinh = $km->MaNguoiDung && $nd && $nd->VaiTro === 'KhachHang'
+            && $maCumDenBu !== null && (string) $maCumDenBu === (string) $userDangNhap->MaCumSan;
+
+        return $laMaCumSanCuaMinh || $laVoucherDenBuCuaMinh;
+    }
+
+    /**
      * 1. DÀNH CHO KHÁCH HÀNG: Lấy danh sách khuyến mãi khả dụng để chọn trong Giỏ hàng
      */
     public function layKhuyenMaiKhaDung(Request $request)
@@ -435,12 +464,12 @@ class KhuyenMaiController extends Controller
             return response()->json(['success' => false, 'message' => 'Không tìm thấy mã khuyến mãi!'], 404);
         }
 
-        if ($userDangNhap->VaiTro === 'QuanLySan') {
-            $nd = $km->nguoiDung;
-            if (!$km->MaNguoiDung || ($nd && $nd->VaiTro !== 'QuanLySan') || ($nd && $nd->MaCumSan !== $userDangNhap->MaCumSan)) {
-                return response()->json(['success' => false, 'message' => 'Bạn chỉ có quyền chỉnh sửa mã khuyến mãi thuộc Cụm sân của mình!'], 403);
-            }
+        if ($userDangNhap->VaiTro === 'QuanLySan' && !$this->quanLyCoQuyenThaoTac($km, $userDangNhap)) {
+            return response()->json(['success' => false, 'message' => 'Bạn chỉ có quyền chỉnh sửa mã khuyến mãi thuộc Cụm sân của mình!'], 403);
         }
+
+        $maCumDenBuGoc = $this->layMaCumSanDenBu($km);
+        $laVoucherDenBuGoc = ($km->nguoiDung && $km->nguoiDung->VaiTro === 'KhachHang' && $maCumDenBuGoc !== null);
 
         $oldMaKM = $km->MaKhuyenMai;
         $newMaKMInput = $request->input('MaKhuyenMai');
@@ -473,10 +502,26 @@ class KhuyenMaiController extends Controller
             'TrangThai'            => 'required|in:DangApDung,HetHan',
         ]);
 
+        if ($request->LoaiKhuyenMai === 'PhanTram' && $request->GiaTri > 100) {
+            return response()->json(['success' => false, 'message' => 'Khuyến mãi theo phần trăm không được vượt quá 100%!'], 422);
+        }
+
         try {
-            $maNguoiDungLuu = $this->xacDinhMaNguoiDungKhuyenMai($request, $userDangNhap);
+            // Nếu Quản lý sân đang sửa Voucher đền bù cá nhân -> giữ nguyên MaNguoiDung của khách hàng nhận mã
+            if ($userDangNhap->VaiTro === 'QuanLySan' && $laVoucherDenBuGoc) {
+                $maNguoiDungLuu = $km->MaNguoiDung;
+            } else {
+                $maNguoiDungLuu = $this->xacDinhMaNguoiDungKhuyenMai($request, $userDangNhap);
+            }
         } catch (\Exception $ex) {
             return response()->json(['success' => false, 'message' => $ex->getMessage()], 422);
+        }
+
+        // Bảo toàn thẻ ẩn [CUM:...] vào cuối MoTa nếu vẫn là Voucher đền bù cá nhân
+        $moTaLuu = trim((string) ($request->MoTa ?? ''));
+        if ($laVoucherDenBuGoc && ($userDangNhap->VaiTro === 'QuanLySan' || $request->input('loai_doi_tuong') === 'KHACH_HANG')) {
+            $moTaClean = trim(preg_replace('/\s*\[CUM:[^\]]+\]/', '', $moTaLuu));
+            $moTaLuu = $moTaClean !== '' ? "{$moTaClean} [CUM:{$maCumDenBuGoc}]" : "[CUM:{$maCumDenBuGoc}]";
         }
 
         $giaTriToiDa = ($request->LoaiKhuyenMai === 'CoDinh')
@@ -486,7 +531,7 @@ class KhuyenMaiController extends Controller
         $updatePayload = [
             'MaNguoiDung'          => $maNguoiDungLuu,
             'TenKhuyenMai'         => $request->TenKhuyenMai,
-            'MoTa'                 => $request->MoTa,
+            'MoTa'                 => $moTaLuu,
             'LoaiKhuyenMai'        => $request->LoaiKhuyenMai,
             'GiaTri'               => $request->GiaTri,
             'GiaTriToiDa'          => $giaTriToiDa,
@@ -538,11 +583,8 @@ class KhuyenMaiController extends Controller
             return response()->json(['success' => false, 'message' => 'Không tìm thấy mã khuyến mãi!'], 404);
         }
 
-        if ($userDangNhap->VaiTro === 'QuanLySan') {
-            $nd = $km->nguoiDung;
-            if (!$km->MaNguoiDung || ($nd && $nd->VaiTro !== 'QuanLySan') || ($nd && $nd->MaCumSan !== $userDangNhap->MaCumSan)) {
-                return response()->json(['success' => false, 'message' => 'Bạn chỉ có quyền xóa mã khuyến mãi thuộc Cụm sân của mình!'], 403);
-            }
+        if ($userDangNhap->VaiTro === 'QuanLySan' && !$this->quanLyCoQuyenThaoTac($km, $userDangNhap)) {
+            return response()->json(['success' => false, 'message' => 'Bạn chỉ có quyền xóa mã khuyến mãi thuộc Cụm sân của mình!'], 403);
         }
 
         if ($km->hoa_don_dat_sans_count > 0) {

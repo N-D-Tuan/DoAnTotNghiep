@@ -170,6 +170,8 @@ class DatSanController extends Controller
 
         $slots = $request->slots;
         $purpose = $request->purpose; // 'normal' hoặc MaGiaiDau
+        $loaiThanhToan = $request->input('loai_thanh_toan', 'coc'); // 'coc' | 'toan_bo'
+        $laThanhToan100 = ($loaiThanhToan === 'toan_bo');
         $maKhuyenMaiToanGio = $request->input('ma_khuyen_mai', null);
         $khuyenMaiTheoCum = $request->input('khuyen_mai_theo_cum', []);
 
@@ -215,7 +217,6 @@ class DatSanController extends Controller
             $khungGio = KhungGio::where('GioBatDau', $gioBatDau)->first();
             $sanBong = SanBong::with('cumSan')->find($slot['pitchId']);
 
-            // a) Kiểm tra Sân con & Cụm sân có tồn tại và đang hoạt động không
             if (
                 !$khungGio || !$sanBong || $sanBong->TrangThai !== 'HoatDong' ||
                 !$sanBong->cumSan || $sanBong->cumSan->TrangThai === 'BaoTri' || $sanBong->cumSan->deleted_at !== null
@@ -225,7 +226,6 @@ class DatSanController extends Controller
                 continue;
             }
 
-            // b) Kiểm tra khung giờ có nằm trong GioMoCua - GioDongCua hiện tại không
             $s = $toMins($khungGio->GioBatDau, false);
             $e = $toMins($khungGio->GioKetThuc, true);
             $open = $toMins($sanBong->cumSan->GioMoCua, false);
@@ -237,7 +237,6 @@ class DatSanController extends Controller
                 continue;
             }
 
-            // c) Kiểm tra bảng giá thực tế trong DB (tránh khung giờ bị đóng hoặc giả mạo giá)
             $giaTien = DB::table('GiaTien')
                 ->where('MaCumSan', $sanBong->MaCumSan)
                 ->where('MaLoaiSan', $sanBong->MaLoaiSan)
@@ -250,7 +249,6 @@ class DatSanController extends Controller
                 continue;
             }
 
-            // Gán lại đúng giá từ DB để các bước tính cọc, kiểm tra ví, khuyến mãi và VAT phía sau luôn chính xác
             $slot['price'] = (float) $giaTien->SoTien;
             $validatedSlots[] = $slot;
         }
@@ -266,23 +264,11 @@ class DatSanController extends Controller
 
         $slots = $validatedSlots;
 
-        // 1. TÍNH TỔNG TIỀN SÂN GỐC & TIỀN CỌC TOÀN GIỎ HÀNG
         $tongTienGocToanGio = array_reduce($slots, function ($carry, $slot) {
             return $carry + (float) $slot['price'];
         }, 0);
 
         $tyLeCoc = ($purpose === 'normal') ? 0.3 : 0.5;
-        $tongTienCocToanGio = $tongTienGocToanGio * $tyLeCoc;
-
-        // 2. KIỂM TRA SỐ DƯ VÍ
-        if ($user->SoDuVi < $tongTienCocToanGio) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Số dư ví không đủ (' . number_format($user->SoDuVi) . 'đ). Vui lòng nạp thêm tối thiểu ' . number_format($tongTienCocToanGio - $user->SoDuVi) . 'đ để cọc!'
-            ]);
-        }
-
-        // 3. GOM NHÓM CÁC SLOTS THEO TỪNG CỤM SÂN
         $clusterGroups = self::gomNhomSlotsTheoCumSan($slots);
 
         DB::beginTransaction();
@@ -323,24 +309,7 @@ class DatSanController extends Controller
                 ]);
             }
 
-            // BƯỚC B: TẠO GIAO DỊCH TRỪ TIỀN CỌC TỪ VÍ
-            $soDuTruoc = $user->SoDuVi;
-            $soDuSau = $soDuTruoc - $tongTienCocToanGio;
-            $soCumSan = count($clusterGroups);
-
-            $giaoDich = GiaoDich::create([
-                'MaNguoiDung'  => $user->MaNguoiDung,
-                'LoaiGiaoDich' => 'DatSan',
-                'DongTien'     => 'Tru',
-                'SoTien'       => $tongTienCocToanGio,
-                'SoDuTruoc'    => $soDuTruoc,
-                'SoDuSau'      => $soDuSau,
-                'NoiDung'      => "Thanh toán cọc đặt sân (" . count($slots) . " khung giờ" . ($soCumSan > 1 ? " - {$soCumSan} cụm sân" : "") . ")"
-            ]);
-
-            $user->update(['SoDuVi' => $soDuSau]);
-
-            // BƯỚC C: XỬ LÝ NẾU KHÁCH CHỌN 1 MÃ TOÀN HỆ THỐNG HOẶC MÃ CÁ NHÂN ÁP CHO CẢ GIỎ HÀNG
+            // BƯỚC B: TÍNH TRƯỚC KHUYẾN MÃI & VAT CHO TỪNG CỤM SÂN ĐỂ CHỐT CHÍNH XÁC SỐ TIỀN TRỪ VÍ
             $kmToanGioObj = null;
             $tongGiamToanGio = 0;
 
@@ -355,26 +324,15 @@ class DatSanController extends Controller
                     $khuyenMaiTheoCum[$checkKM->nguoiDung->MaCumSan] = $maKhuyenMaiToanGio;
                     $maKhuyenMaiToanGio = null;
                 } elseif ($maCumSanTuMoTa) {
-                    // Voucher đền bù cá nhân nhưng chỉ áp dụng riêng cho 1 Cụm sân
                     $khuyenMaiTheoCum[$maCumSanTuMoTa] = $maKhuyenMaiToanGio;
                     $maKhuyenMaiToanGio = null;
                 } else {
-                    // Đây là Mã Toàn hệ thống hoặc Mã Cá nhân -> Xét điều kiện dựa trên TỔNG TIỀN TOÀN GIỎ HÀNG ($tongTienGocToanGio)
                     $calcGlobal = self::tinhToanKhuyenMaiVaVAT($tongTienGocToanGio, $maKhuyenMaiToanGio, $user->MaNguoiDung, $slots, null);
                     $kmToanGioObj = $calcGlobal['khuyen_mai'];
                     $tongGiamToanGio = (float) $calcGlobal['so_tien_giam'];
-
-                    // Chỉ cộng 1 lượt dùng duy nhất cho mã Toàn hệ thống / Cá nhân này dù tách thành 2 hay 3 hóa đơn!
-                    if ($kmToanGioObj) {
-                        $kmToanGioObj->increment('SoLuongDaDung');
-                        if ($kmToanGioObj->SoLuongDaDung >= $kmToanGioObj->SoLuong) {
-                            $kmToanGioObj->update(['TrangThai' => 'HetHan']);
-                        }
-                    }
                 }
             }
 
-            // Nếu dùng khuyen_mai_theo_cum (mỗi cụm sân chọn 1 mã riêng), kiểm tra không được chọn trùng 1 mã cho 2 cụm
             if (!$kmToanGioObj && !empty($khuyenMaiTheoCum)) {
                 $usedCodes = [];
                 foreach ($khuyenMaiTheoCum as $cKey => $code) {
@@ -386,11 +344,8 @@ class DatSanController extends Controller
                 }
             }
 
-            // BƯỚC D: TẠO TỪNG HÓA ĐƠN RIÊNG CHO TỪNG CỤM SÂN
-            $danhSachMaHoaDon = [];
-            $cacVeVuaTao = [];
-            $htmlTatCaHoaDonEmail = '';
-
+            $clusterPlans = [];
+            $tongTienHoaDonToanGio = 0;
             $tongGiamDaPhanBo = 0;
             $groupKeys = array_keys($clusterGroups);
             $lastGroupKey = end($groupKeys);
@@ -401,9 +356,9 @@ class DatSanController extends Controller
 
                 $maKMLuuHoaDon = null;
                 $soTienGiamCumNay = 0;
+                $kmCumObj = null;
 
                 if ($kmToanGioObj) {
-                    // TRƯỜNG HỢP 1: Đang áp 1 Mã Toàn hệ thống / Cá nhân cho toàn giỏ -> Phân bổ tiền giảm theo tỷ lệ tiền sân của Cụm này
                     $maKMLuuHoaDon = $kmToanGioObj->MaKhuyenMai;
                     if ($tongTienGocToanGio > 0 && $tongGiamToanGio > 0) {
                         if ($maCumSan === $lastGroupKey) {
@@ -415,33 +370,103 @@ class DatSanController extends Controller
                         $soTienGiamCumNay = min($tongTienGocCum, $soTienGiamCumNay);
                     }
                 } else {
-                    // TRƯỜNG HỢP 2: Áp mã riêng theo từng Cụm sân (khuyen_mai_theo_cum)
                     $maKMChoCumNay = $khuyenMaiTheoCum[$maCumSan] ?? null;
                     if ($maKMChoCumNay) {
                         $calcCum = self::tinhToanKhuyenMaiVaVAT($tongTienGocCum, $maKMChoCumNay, $user->MaNguoiDung, $clusterSlots, $maCumSan);
                         $kmCumObj = $calcCum['khuyen_mai'];
                         if ($kmCumObj) {
-                            $kmCumObj->increment('SoLuongDaDung');
-                            if ($kmCumObj->SoLuongDaDung >= $kmCumObj->SoLuong) {
-                                $kmCumObj->update(['TrangThai' => 'HetHan']);
-                            }
                             $maKMLuuHoaDon = $kmCumObj->MaKhuyenMai;
                             $soTienGiamCumNay = (float) $calcCum['so_tien_giam'];
                         }
                     }
                 }
 
-                // Tính tiền sau giảm và Thuế VAT 8% của Hóa đơn Cụm sân này
                 $tienSauGiamCum = max(0, $tongTienGocCum - $soTienGiamCumNay);
                 $thueVATCum     = self::tinhThueVATLamTronDuoi($tienSauGiamCum);
                 $tongTienHDCum  = $tienSauGiamCum + $thueVATCum;
+                $tongTienHoaDonToanGio += $tongTienHDCum;
+
+                $clusterPlans[$maCumSan] = [
+                    'groupInfo'      => $groupInfo,
+                    'slots'          => $clusterSlots,
+                    'tongTienGocCum' => $tongTienGocCum,
+                    'maKM'           => $maKMLuuHoaDon,
+                    'kmCumObj'       => $kmCumObj,
+                    'soTienGiam'     => $soTienGiamCumNay,
+                    'thueVAT'        => $thueVATCum,
+                    'tongTienHD'     => $tongTienHDCum,
+                ];
+            }
+
+            // BƯỚC C: KIỂM TRA SỐ DƯ VÍ & TRỪ TIỀN (30%/50% CỌC HOẶC 100% HÓA ĐƠN)
+            $tongTienCanThanhToan = $laThanhToan100
+                ? $tongTienHoaDonToanGio
+                : ($tongTienGocToanGio * $tyLeCoc);
+
+            if ($user->SoDuVi < $tongTienCanThanhToan) {
+                DB::rollBack();
+                $thieuStr = number_format($tongTienCanThanhToan - $user->SoDuVi, 0, ',', '.');
+                $mucDichTru = $laThanhToan100 ? 'thanh toán 100% hóa đơn!' : 'cọc!';
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Số dư ví không đủ (' . number_format($user->SoDuVi, 0, ',', '.') . 'đ). Vui lòng nạp thêm tối thiểu ' . $thieuStr . 'đ để ' . $mucDichTru
+                ]);
+            }
+
+            // Tăng lượt dùng khuyến mãi sau khi đã chắc chắn đủ số dư
+            if ($kmToanGioObj) {
+                $kmToanGioObj->increment('SoLuongDaDung');
+                if ($kmToanGioObj->SoLuongDaDung >= $kmToanGioObj->SoLuong) {
+                    $kmToanGioObj->update(['TrangThai' => 'HetHan']);
+                }
+            } else {
+                foreach ($clusterPlans as $plan) {
+                    if ($plan['kmCumObj']) {
+                        $plan['kmCumObj']->increment('SoLuongDaDung');
+                        if ($plan['kmCumObj']->SoLuongDaDung >= $plan['kmCumObj']->SoLuong) {
+                            $plan['kmCumObj']->update(['TrangThai' => 'HetHan']);
+                        }
+                    }
+                }
+            }
+
+            $soDuTruoc = $user->SoDuVi;
+            $soDuSau = $soDuTruoc - $tongTienCanThanhToan;
+            $soCumSan = count($clusterPlans);
+
+            $noiDungGD = $laThanhToan100
+                ? "Thanh toán 100% hóa đơn đặt sân (" . count($slots) . " khung giờ" . ($soCumSan > 1 ? " - {$soCumSan} cụm sân" : "") . ")"
+                : "Thanh toán cọc đặt sân (" . count($slots) . " khung giờ" . ($soCumSan > 1 ? " - {$soCumSan} cụm sân" : "") . ")";
+
+            $giaoDich = GiaoDich::create([
+                'MaNguoiDung'  => $user->MaNguoiDung,
+                'LoaiGiaoDich' => 'DatSan',
+                'DongTien'     => 'Tru',
+                'SoTien'       => $tongTienCanThanhToan,
+                'SoDuTruoc'    => $soDuTruoc,
+                'SoDuSau'      => $soDuSau,
+                'NoiDung'      => $noiDungGD
+            ]);
+
+            $user->update(['SoDuVi' => $soDuSau]);
+
+            // BƯỚC D: TẠO TỪNG HÓA ĐƠN RIÊNG CHO TỪNG CỤM SÂN
+            $danhSachMaHoaDon = [];
+            $cacVeVuaTao = [];
+            $htmlTatCaHoaDonEmail = '';
+
+            foreach ($clusterPlans as $maCumSan => $plan) {
+                $groupInfo      = $plan['groupInfo'];
+                $clusterSlots   = $plan['slots'];
+                $tongTienGocCum = $plan['tongTienGocCum'];
+                $tongTienHDCum  = $plan['tongTienHD'];
 
                 $hoaDon = HoaDonDatSan::create([
                     'MaNguoiDung'         => $user->MaNguoiDung,
                     'MaGiaoDich'          => $giaoDich->MaGiaoDich,
-                    'MaKhuyenMai'         => $maKMLuuHoaDon,
+                    'MaKhuyenMai'         => $plan['maKM'],
                     'TongTien'            => $tongTienHDCum,
-                    'ThueVAT'             => $thueVATCum,
+                    'ThueVAT'             => $plan['thueVAT'],
                     'PhuongThucThanhToan' => 'ViDienTu',
                     'TrangThai'           => 'DaCoc'
                 ]);
@@ -449,13 +474,28 @@ class DatSanController extends Controller
                 $danhSachMaHoaDon[] = $hoaDon->MaHoaDonDatSan;
                 $cacVeCuaHoaDonNay = [];
 
-                foreach ($clusterSlots as $slot) {
+                $daPhanBoCocCum = 0;
+                $soLuongSlotCum = count($clusterSlots);
+
+                foreach ($clusterSlots as $slotIdx => $slot) {
                     $ngayDa = Carbon::createFromFormat('d/m/Y', $slot['date'])->format('Y-m-d');
                     $gioBatDau = explode(' - ', $slot['time'])[0] . ':00';
                     $khungGio = KhungGio::where('GioBatDau', $gioBatDau)->first();
 
                     $giaKhungGio = (float) $slot['price'];
-                    $cocKhungGio = $giaKhungGio * $tyLeCoc;
+
+                    if ($laThanhToan100) {
+                        if ($slotIdx === $soLuongSlotCum - 1) {
+                            $cocKhungGio = max(0, $tongTienHDCum - $daPhanBoCocCum);
+                        } else {
+                            $cocKhungGio = $tongTienGocCum > 0
+                                ? round($tongTienHDCum * ($giaKhungGio / $tongTienGocCum))
+                                : 0;
+                            $daPhanBoCocCum += $cocKhungGio;
+                        }
+                    } else {
+                        $cocKhungGio = $giaKhungGio * $tyLeCoc;
+                    }
 
                     $veMoi = DatSan::create([
                         'MaNguoiDung' => $user->MaNguoiDung,
@@ -483,7 +523,7 @@ class DatSanController extends Controller
                         'gio'      => $slot['time'],
                         'donGia'   => number_format($giaKhungGio, 0, ',', '.') . 'đ',
                         'tienCoc'  => number_format($cocKhungGio, 0, ',', '.') . 'đ',
-                        'conLai'   => number_format($giaKhungGio - $cocKhungGio, 0, ',', '.') . 'đ'
+                        'conLai'   => $laThanhToan100 ? '0đ' : number_format(max(0, $giaKhungGio - $cocKhungGio), 0, ',', '.') . 'đ'
                     ];
 
                     $cacVeCuaHoaDonNay[] = $thongTinVe;
@@ -491,7 +531,7 @@ class DatSanController extends Controller
                 }
 
                 $hoaDon->load(['datSans', 'khuyenMai']);
-                $htmlTatCaHoaDonEmail .= self::buildEmailHoaDonHtml($hoaDon, $user->HoTen, $user->SoDienThoai, $cacVeCuaHoaDonNay, $soTienGiamCumNay);
+                $htmlTatCaHoaDonEmail .= self::buildEmailHoaDonHtml($hoaDon, $user->HoTen, $user->SoDienThoai, $cacVeCuaHoaDonNay, $plan['soTienGiam']);
             }
 
             if ($purpose !== 'normal') {
@@ -507,8 +547,9 @@ class DatSanController extends Controller
                 $emailNhan = $user->Email;
                 $hoTenNhan = $user->HoTen;
 
-                dispatch(function () use ($emailNhan, $hoTenNhan, $cacVeVuaTao, $danhSachMaHoaDon, $htmlTatCaHoaDonEmail) {
+                dispatch(function () use ($emailNhan, $hoTenNhan, $cacVeVuaTao, $danhSachMaHoaDon, $htmlTatCaHoaDonEmail, $laThanhToan100) {
                     try {
+                        $labelTienVe = $laThanhToan100 ? 'Đã thanh toán:' : 'Đã cọc:';
                         $htmlVe = '';
                         foreach ($cacVeVuaTao as $ve) {
                             $qrUrl = "https://api.qrserver.com/v1/create-qr-code/?size=150x150&margin=6&data=" . urlencode($ve['maVe']);
@@ -519,7 +560,7 @@ class DatSanController extends Controller
                                         <p style='margin:4px 0;'><strong>Sân:</strong> {$ve['tenSan']} ({$ve['cumSan']})</p>
                                         <p style='margin:4px 0;'><strong>Ngày:</strong> {$ve['ngay']} | <strong>Giờ:</strong> {$ve['gio']}</p>
                                         <hr style='border:0; border-top:1px dashed #cbd5e1; margin:10px 0;'/>
-                                        <p style='margin:4px 0;'><strong>Đã cọc:</strong> {$ve['tienCoc']}</p>
+                                        <p style='margin:4px 0;'><strong>{$labelTienVe}</strong> {$ve['tienCoc']}</p>
                                     </div>
                                     <div style='text-align:center; border-left:1px dashed #cbd5e1; padding-left:15px;'>
                                         <img src='{$qrUrl}' alt='QR {$ve['maVe']}' style='width:120px; height:120px; display:block; margin:0 auto; border:1px solid #e2e8f0; border-radius:8px;' />
@@ -528,9 +569,18 @@ class DatSanController extends Controller
                                 </div>
                             ";
                         }
+
                         $dsMaHDStr = implode(', #', $danhSachMaHoaDon);
-                        Mail::html("<h2>Phiếu xác nhận đặt cọc & Vé điện tử - DN Football</h2><p>Chào <strong>{$hoTenNhan}</strong>, cảm ơn bạn đã đặt sân. Dưới đây là <strong>Phiếu xác nhận đặt cọc (#{$dsMaHDStr})</strong> và <strong>Vé điện tử QR Code</strong> của bạn. Hóa đơn điện tử chính thức sẽ được gửi sau khi bạn hoàn thành trận đấu:</p>{$htmlTatCaHoaDonEmail}<h3 style='margin-top:24px; color:#0f172a;'>Danh sách Vé Điện Tử (Check-in tại sân):</h3>{$htmlVe}", function ($message) use ($emailNhan, $dsMaHDStr) {
-                            $message->to($emailNhan)->subject("Phiếu xác nhận đặt cọc #{$dsMaHDStr} & Vé Điện Tử - DN Football");
+                        if ($laThanhToan100) {
+                            $subjectMail = "Hóa đơn dịch vụ đặt sân #{$dsMaHDStr} (Đã thanh toán 100%) & Vé Điện Tử - DN Football";
+                            $bodyMail = "<h2>Hóa đơn dịch vụ đặt sân & Vé điện tử - DN Football</h2><p>Chào <strong>{$hoTenNhan}</strong>, cảm ơn bạn đã đặt sân và thanh toán đủ 100% giá trị hóa đơn. Dưới đây là <strong>Hóa đơn dịch vụ đặt sân (#{$dsMaHDStr})</strong> chính thức và <strong>Vé điện tử QR Code</strong> của bạn:</p>{$htmlTatCaHoaDonEmail}<h3 style='margin-top:24px; color:#0f172a;'>Danh sách Vé Điện Tử (Check-in tại sân):</h3>{$htmlVe}";
+                        } else {
+                            $subjectMail = "Phiếu xác nhận đặt cọc #{$dsMaHDStr} & Vé Điện Tử - DN Football";
+                            $bodyMail = "<h2>Phiếu xác nhận đặt cọc & Vé điện tử - DN Football</h2><p>Chào <strong>{$hoTenNhan}</strong>, cảm ơn bạn đã đặt sân. Dưới đây là <strong>Phiếu xác nhận đặt cọc (#{$dsMaHDStr})</strong> và <strong>Vé điện tử QR Code</strong> của bạn. Hóa đơn điện tử chính thức sẽ được gửi sau khi bạn hoàn thành trận đấu:</p>{$htmlTatCaHoaDonEmail}<h3 style='margin-top:24px; color:#0f172a;'>Danh sách Vé Điện Tử (Check-in tại sân):</h3>{$htmlVe}";
+                        }
+
+                        Mail::html($bodyMail, function ($message) use ($emailNhan, $subjectMail) {
+                            $message->to($emailNhan)->subject($subjectMail);
                         });
                     } catch (\Exception $mailEx) {
                         \Illuminate\Support\Facades\Log::error('Lỗi gửi mail đặt sân online: ' . $mailEx->getMessage());
@@ -543,14 +593,17 @@ class DatSanController extends Controller
 
             $msgThanhCong = count($danhSachMaHoaDon) > 1
                 ? 'Đặt sân thành công! Hệ thống đã tự động tách thành ' . count($danhSachMaHoaDon) . ' hóa đơn riêng theo từng Cụm sân.'
-                : 'Đặt sân thành công! Số dư đã được trừ.';
+                : ($laThanhToan100
+                    ? 'Đặt sân & thanh toán đủ 100% hóa đơn thành công! Số dư ví đã được trừ.'
+                    : 'Đặt sân thành công! Số dư ví đã được trừ.');
 
             return response()->json([
-                'success'     => true,
-                'message'     => $msgThanhCong,
-                'ma_hoa_don'  => $danhSachMaHoaDon[0] ?? null,
-                'ma_hoa_dons' => $danhSachMaHoaDon,
-                'data'        => $cacVeVuaTao
+                'success'          => true,
+                'message'          => $msgThanhCong,
+                'da_thanh_toan_du' => $laThanhToan100,
+                'ma_hoa_don'       => $danhSachMaHoaDon[0] ?? null,
+                'ma_hoa_dons'      => $danhSachMaHoaDon,
+                'data'             => $cacVeVuaTao
             ]);
 
         } catch (\Exception $e) {
@@ -1528,11 +1581,6 @@ class DatSanController extends Controller
             'slots.required'       => 'Giỏ hàng đặt sân đang trống!'
         ]);
 
-        $slots = $request->slots;
-        $tongTienCoc = 0;
-        $failed_slots = [];
-        $failed_messages = [];
-
         $toMins = function (string $t, bool $isEnd = false): int {
             [$h, $m] = array_map('intval', explode(':', substr($t, 0, 5)));
             $mins = $h * 60 + $m;
@@ -1540,34 +1588,34 @@ class DatSanController extends Controller
         };
 
         $validSlots = [];
-        foreach ($slots as $slot) {
-            $ngayDa = $slot['dateDb'];
-            $khungGio = KhungGio::find($slot['kgId']);
-            $sanBong = SanBong::with('cumSan')->find($slot['pitchId']);
+        $failedSlots = [];
+        $failedMessages = [];
+        $tongTienCoc = 0;
 
-            // 1. Kiểm tra tồn tại & trạng thái bảo trì của Sân / Cụm sân
+        foreach ($request->slots as $slot) {
+            $sanBong = SanBong::with('cumSan')->find($slot['pitchId']);
+            $khungGio = KhungGio::find($slot['kgId']);
+
             if (
-                !$khungGio || !$sanBong || $sanBong->TrangThai !== 'HoatDong' ||
+                !$sanBong || !$khungGio || $sanBong->TrangThai !== 'HoatDong' ||
                 !$sanBong->cumSan || $sanBong->cumSan->TrangThai === 'BaoTri' || $sanBong->cumSan->deleted_at !== null
             ) {
-                $failed_slots[] = $slot['id'];
-                $failed_messages[] = "[{$slot['timeStr']} ngày {$slot['dateDisplay']} - Sân/Cụm sân tạm ngưng]";
+                $failedSlots[] = $slot['id'] ?? null;
+                $failedMessages[] = "[{$slot['timeStr']} ngày {$slot['dateDisplay']} - Sân tạm ngưng]";
                 continue;
             }
 
-            // 2. Kiểm tra khung giờ nằm trong GioMoCua - GioDongCua hiện tại
             $s = $toMins($khungGio->GioBatDau, false);
             $e = $toMins($khungGio->GioKetThuc, true);
             $open = $toMins($sanBong->cumSan->GioMoCua, false);
             $close = $toMins($sanBong->cumSan->GioDongCua, true);
 
             if ($s < $open || $e > $close || $s >= $e) {
-                $failed_slots[] = $slot['id'];
-                $failed_messages[] = "[{$slot['timeStr']} ngày {$slot['dateDisplay']} - Ngoài giờ hoạt động]";
+                $failedSlots[] = $slot['id'] ?? null;
+                $failedMessages[] = "[{$slot['timeStr']} ngày {$slot['dateDisplay']} - Ngoài giờ hoạt động]";
                 continue;
             }
 
-            // 3. Kiểm tra bảng giá thực tế trong DB (tránh khung giờ bị đóng hoặc đổi giá)
             $giaTien = DB::table('GiaTien')
                 ->where('MaCumSan', $sanBong->MaCumSan)
                 ->where('MaLoaiSan', $sanBong->MaLoaiSan)
@@ -1575,47 +1623,59 @@ class DatSanController extends Controller
                 ->first();
 
             if (!$giaTien || (float) $giaTien->SoTien <= 0) {
-                $failed_slots[] = $slot['id'];
-                $failed_messages[] = "[{$slot['timeStr']} ngày {$slot['dateDisplay']} - Khung giờ ngừng kinh doanh]";
+                $failedSlots[] = $slot['id'] ?? null;
+                $failedMessages[] = "[{$slot['timeStr']} ngày {$slot['dateDisplay']} - Khung giờ ngừng kinh doanh]";
                 continue;
             }
 
-            // 4. Kiểm tra trùng lịch đã đặt
             $daDat = DatSan::where('MaSanBong', $slot['pitchId'])
-                           ->where('NgayDa', $ngayDa)
-                           ->where('MaKhungGio', $khungGio->MaKhungGio)
-                           ->where('TrangThai', '!=', 'DaHuy')
-                           ->first();
+                ->where('NgayDa', $slot['dateDb'])
+                ->where('MaKhungGio', $khungGio->MaKhungGio)
+                ->where('TrangThai', '!=', 'DaHuy')
+                ->first();
 
             if ($daDat) {
-                $failed_slots[] = $slot['id'];
-                $failed_messages[] = "[{$slot['timeStr']} ngày {$slot['dateDisplay']} - Đã có người đặt]";
+                $failedSlots[] = $slot['id'] ?? null;
+                $failedMessages[] = "[{$slot['timeStr']} ngày {$slot['dateDisplay']} - Đã có người đặt]";
                 continue;
             }
 
-            // Cập nhật lại đúng giá mới nhất từ DB trước khi lưu Cache & tính cọc VNPay
-            $slot['price'] = (float) $giaTien->SoTien;
+            $giaThucTe = (float) $giaTien->SoTien;
+            $slot['price'] = $giaThucTe;
+            $tongTienCoc += round($giaThucTe * 0.3);
             $validSlots[] = $slot;
-            $tongTienCoc += ($slot['price'] * 0.3);
         }
 
-        if (!empty($failed_slots)) {
-            $msg_gop = implode(', ', $failed_messages);
+        if (!empty($failedSlots)) {
             return response()->json([
                 'success'         => false,
-                'message'         => "Rất tiếc! Các khung giờ sau không còn hợp lệ: {$msg_gop}. Hệ thống sẽ tự động gỡ khỏi giỏ hàng!",
-                'failed_slot_ids' => $failed_slots
+                'message'         => 'Rất tiếc! Các khung giờ sau không còn hợp lệ: ' . implode(', ', $failedMessages) . '. Hệ thống đã tự động gỡ khỏi giỏ!',
+                'failed_slot_ids' => array_values(array_filter($failedSlots))
             ]);
         }
 
         $slots = $validSlots;
+        $loaiThanhToan = $request->input('loai_thanh_toan', 'coc');
+        $laThanhToan100 = ($loaiThanhToan === 'toan_bo');
+
+        // Tính chính xác số tiền thanh toán VNPay (Cọc 30% hoặc 100% Hóa đơn gồm VAT 8% theo từng cụm)
+        $soTienThanhToanVNPay = $tongTienCoc;
+        if ($laThanhToan100) {
+            $soTienThanhToanVNPay = 0;
+            $clusterGroupsCalc = self::gomNhomSlotsTheoCumSan($slots);
+            foreach ($clusterGroupsCalc as $gInfo) {
+                $tongGocCum = array_reduce($gInfo['slots'], fn($c, $s) => $c + (float) ($s['price'] ?? 0), 0);
+                $soTienThanhToanVNPay += $tongGocCum + self::tinhThueVATLamTronDuoi($tongGocCum);
+            }
+        }
 
         $vnp_TxnRef = 'GUEST_' . time() . '_' . rand(1000, 9999);
         \Illuminate\Support\Facades\Cache::put('guest_booking_' . $vnp_TxnRef, [
-            'ho_ten'      => $request->ho_ten,
-            'sdt_khach'   => $request->sdt_khach,
-            'email_khach' => $request->email_khach,
-            'slots'       => $slots,
+            'ho_ten'          => $request->ho_ten,
+            'sdt_khach'       => $request->sdt_khach,
+            'email_khach'     => $request->email_khach,
+            'loai_thanh_toan' => $laThanhToan100 ? 'toan_bo' : 'coc',
+            'slots'           => $slots,
         ], now()->addMinutes(15));
 
         $vnp_TmnCode = config('vnpay.tmn_code');
@@ -1623,9 +1683,11 @@ class DatSanController extends Controller
         $vnp_Url = config('vnpay.url');
         $vnp_Returnurl = url('/api/dat-san-guest/vnpay-return');
 
-        $vnp_OrderInfo = "Thanh toan tien coc dat san khach vang lai";
+        $vnp_OrderInfo = $laThanhToan100
+            ? "Thanh toan 100% hoa don dat san khach vang lai"
+            : "Thanh toan tien coc dat san khach vang lai";
         $vnp_OrderType = 'billpayment';
-        $vnp_Amount = $tongTienCoc * 100;
+        $vnp_Amount = $soTienThanhToanVNPay * 100;
         $vnp_Locale = 'vn';
         $vnp_IpAddr = $request->ip();
 
@@ -1718,6 +1780,7 @@ class DatSanController extends Controller
         }
 
         $slots = $bookingData['slots'];
+        $laThanhToan100 = (($bookingData['loai_thanh_toan'] ?? 'coc') === 'toan_bo');
         $clusterGroups = self::gomNhomSlotsTheoCumSan($slots);
         $danhSachMaHoaDon = [];
         $cacVeVuaTao = [];
@@ -1731,7 +1794,6 @@ class DatSanController extends Controller
                     return $carry + (float) ($s['price'] ?? 0);
                 }, 0);
 
-                // Thuế VAT 8% tính riêng trên từng Hóa đơn Cụm sân
                 $thueVAT = self::tinhThueVATLamTronDuoi($tongTienGocCum);
                 $tongTienHoaDon = $tongTienGocCum + $thueVAT;
 
@@ -1747,8 +1809,10 @@ class DatSanController extends Controller
 
                 $danhSachMaHoaDon[] = $hoaDon->MaHoaDonDatSan;
                 $cacVeCuaHoaDonNay = [];
+                $daPhanBoCocCum = 0;
+                $soLuongSlotCum = count($clusterSlots);
 
-                foreach ($clusterSlots as $slot) {
+                foreach ($clusterSlots as $slotIdx => $slot) {
                     $ngayDa = $slot['dateDb'];
                     $khungGio = KhungGio::find($slot['kgId']);
 
@@ -1764,7 +1828,19 @@ class DatSanController extends Controller
                     }
 
                     $giaKhungGio = (float) $slot['price'];
-                    $tienCoc = $giaKhungGio * 0.3;
+
+                    if ($laThanhToan100) {
+                        if ($slotIdx === $soLuongSlotCum - 1) {
+                            $tienCoc = max(0, $tongTienHoaDon - $daPhanBoCocCum);
+                        } else {
+                            $tienCoc = $tongTienGocCum > 0
+                                ? round($tongTienHoaDon * ($giaKhungGio / $tongTienGocCum))
+                                : 0;
+                            $daPhanBoCocCum += $tienCoc;
+                        }
+                    } else {
+                        $tienCoc = $giaKhungGio * 0.3;
+                    }
 
                     $veMoi = DatSan::create([
                         'TenNguoiDat'   => $bookingData['ho_ten'],
@@ -1793,7 +1869,7 @@ class DatSanController extends Controller
                         'gio'      => $slot['timeStr'],
                         'donGia'   => number_format($giaKhungGio, 0, ',', '.') . 'đ',
                         'tienCoc'  => number_format($tienCoc, 0, ',', '.') . 'đ',
-                        'conLai'   => number_format($giaKhungGio - $tienCoc, 0, ',', '.') . 'đ'
+                        'conLai'   => $laThanhToan100 ? '0đ' : number_format(max(0, $giaKhungGio - $tienCoc), 0, ',', '.') . 'đ'
                     ];
 
                     $cacVeCuaHoaDonNay[] = $thongTinVe;
@@ -1816,60 +1892,73 @@ class DatSanController extends Controller
                 $hotlineQuanLyHtml .= "<li><strong>- Quản lý {$gInfo['ten_cum_san']}:</strong> {$sdtQL}</li>";
             }
 
-            try {
-                $htmlVe = '';
-                foreach ($cacVeVuaTao as $ve) {
-                    $qrUrl = "https://api.qrserver.com/v1/create-qr-code/?size=150x150&margin=6&data=" . urlencode($ve['maVe']);
-                    $htmlVe .= "
-                        <div style='border:1px solid #cbd5e1; padding:16px; margin-bottom:15px; border-radius:10px; display:flex; align-items:center; justify-content:space-between; background:#ffffff;'>
-                            <div style='padding-right:15px;'>
-                                <h3 style='margin:0 0 10px 0; color:#10B981; font-size:18px;'>Mã vé: #{$ve['maVe']} <span style='font-size:13px; color:#475569;'>(HĐ #{$ve['maHoaDon']})</span></h3>
-                                <p style='margin:4px 0;'><strong>Sân:</strong> {$ve['tenSan']} ({$ve['cumSan']})</p>
-                                <p style='margin:4px 0;'><strong>Ngày:</strong> {$ve['ngay']} | <strong>Giờ:</strong> {$ve['gio']}</p>
-                                <hr style='border:0; border-top:1px dashed #cbd5e1; margin:10px 0;'/>
-                                <p style='margin:4px 0;'><strong>Đã cọc:</strong> {$ve['tienCoc']}</p>
+            dispatch(function () use ($bookingData, $cacVeVuaTao, $danhSachMaHoaDon, $htmlTatCaHoaDonEmail, $sdtAdmin, $hotlineQuanLyHtml, $laThanhToan100) {
+                try {
+                    $labelTienVe = $laThanhToan100 ? 'Đã thanh toán:' : 'Đã cọc:';
+                    $htmlVe = '';
+                    foreach ($cacVeVuaTao as $ve) {
+                        $qrUrl = "https://api.qrserver.com/v1/create-qr-code/?size=150x150&margin=6&data=" . urlencode($ve['maVe']);
+                        $htmlVe .= "
+                            <div style='border:1px solid #cbd5e1; padding:16px; margin-bottom:15px; border-radius:10px; display:flex; align-items:center; justify-content:space-between; background:#ffffff;'>
+                                <div style='padding-right:15px;'>
+                                    <h3 style='margin:0 0 10px 0; color:#10B981; font-size:18px;'>Mã vé: #{$ve['maVe']} <span style='font-size:13px; color:#475569;'>(HĐ #{$ve['maHoaDon']})</span></h3>
+                                    <p style='margin:4px 0;'><strong>Sân:</strong> {$ve['tenSan']} ({$ve['cumSan']})</p>
+                                    <p style='margin:4px 0;'><strong>Ngày:</strong> {$ve['ngay']} | <strong>Giờ:</strong> {$ve['gio']}</p>
+                                    <hr style='border:0; border-top:1px dashed #cbd5e1; margin:10px 0;'/>
+                                    <p style='margin:4px 0;'><strong>{$labelTienVe}</strong> {$ve['tienCoc']}</p>
+                                </div>
+                                <div style='text-align:center; border-left:1px dashed #cbd5e1; padding-left:15px;'>
+                                    <img src='{$qrUrl}' alt='QR {$ve['maVe']}' style='width:120px; height:120px; display:block; margin:0 auto; border:1px solid #e2e8f0; border-radius:8px;' />
+                                    <div style='font-size:11px; color:#64748b; margin-top:5px;'>Quét mã khi đến sân</div>
+                                </div>
                             </div>
-                            <div style='text-align:center; border-left:1px dashed #cbd5e1; padding-left:15px;'>
-                                <img src='{$qrUrl}' alt='QR {$ve['maVe']}' style='width:120px; height:120px; display:block; margin:0 auto; border:1px solid #e2e8f0; border-radius:8px;' />
-                                <div style='font-size:11px; color:#64748b; margin-top:5px;'>Quét mã khi đến sân</div>
-                            </div>
+                        ";
+                    }
+
+                    $dsMaHDStr = implode(', #', $danhSachMaHoaDon);
+                    if ($laThanhToan100) {
+                        $tieuDeLon = 'Hóa đơn dịch vụ đặt sân & Vé điện tử - DN Football';
+                        $loiMoDau = "Cảm ơn bạn đã đặt sân và thanh toán đủ 100% giá trị hóa đơn tại DN Football. Dưới đây là <strong>Hóa đơn dịch vụ đặt sân (#{$dsMaHDStr})</strong> chính thức và thông tin vé của bạn:";
+                        $subjectMail = "Hóa đơn dịch vụ đặt sân #{$dsMaHDStr} (Đã thanh toán 100%) & Vé Đặt Sân - DN Football";
+                    } else {
+                        $tieuDeLon = 'Phiếu xác nhận đặt cọc & Vé điện tử - DN Football';
+                        $loiMoDau = "Cảm ơn bạn đã đặt sân tại DN Football. Dưới đây là <strong>Phiếu xác nhận đặt cọc (#{$dsMaHDStr})</strong> và thông tin vé của bạn. Hóa đơn điện tử chính thức sẽ được gửi sau khi bạn hoàn thành trận đấu:";
+                        $subjectMail = "Phiếu xác nhận đặt cọc #{$dsMaHDStr} & Vé Đặt Sân - DN Football";
+                    }
+
+                    $noiDungMail = "
+                        <h2>{$tieuDeLon}</h2>
+                        <p>Chào <strong>{$bookingData['ho_ten']}</strong>,</p>
+                        <p>{$loiMoDau}</p>
+                        {$htmlTatCaHoaDonEmail}
+                        <h3 style='margin-top:24px; color:#0f172a;'>Danh sách Vé Điện Tử:</h3>
+                        {$htmlVe}
+                        <div style='background:#fef2f2; border:1px solid #fca5a5; padding:15px; border-radius:8px; margin-top:20px;'>
+                            <h4 style='margin:0 0 10px 0; color:#b91c1c;'>Lưu ý quan trọng:</h4>
+                            <ul style='margin:0; padding-left:20px; color:#991b1b;'>
+                                <li>Khách vãng lai không thể tự hủy sân trên hệ thống.</li>
+                                <li>Nếu cần hỗ trợ hoặc hủy sân, vui lòng liên hệ:</li>
+                                <li><strong>- Hotline Admin hệ thống:</strong> {$sdtAdmin}</li>
+                                {$hotlineQuanLyHtml}
+                                <li>Bạn sẽ cần cung cấp Email này để nhận mã xác thực (OTP) nếu yêu cầu hủy sân để hoàn tiền.</li>
+                            </ul>
                         </div>
                     ";
+
+                    Mail::html($noiDungMail, function ($message) use ($bookingData, $subjectMail) {
+                        $message->to($bookingData['email_khach'])->subject($subjectMail);
+                    });
+                } catch (\Exception $mailEx) {
+                    \Illuminate\Support\Facades\Log::error('Lỗi gửi mail vé khách vãng lai: ' . $mailEx->getMessage());
                 }
-
-                $dsMaHDStr = implode(', #', $danhSachMaHoaDon);
-                $noiDungMail = "
-                    <h2>Phiếu xác nhận đặt cọc & Vé điện tử - DN Football</h2>
-                    <p>Chào <strong>{$bookingData['ho_ten']}</strong>,</p>
-                    <p>Cảm ơn bạn đã đặt sân tại DN Football. Dưới đây là <strong>Phiếu xác nhận đặt cọc (#{$dsMaHDStr})</strong> và thông tin vé của bạn. Hóa đơn điện tử chính thức sẽ được gửi sau khi bạn hoàn thành trận đấu:</p>
-                    {$htmlTatCaHoaDonEmail}
-                    <h3 style='margin-top:24px; color:#0f172a;'>Danh sách Vé Điện Tử:</h3>
-                    {$htmlVe}
-                    <div style='background:#fef2f2; border:1px solid #fca5a5; padding:15px; border-radius:8px; margin-top:20px;'>
-                        <h4 style='margin:0 0 10px 0; color:#b91c1c;'>Lưu ý quan trọng:</h4>
-                        <ul style='margin:0; padding-left:20px; color:#991b1b;'>
-                            <li>Khách vãng lai không thể tự hủy sân trên hệ thống.</li>
-                            <li>Nếu cần hỗ trợ hoặc hủy sân, vui lòng liên hệ:</li>
-                            <li><strong>- Hotline Admin hệ thống:</strong> {$sdtAdmin}</li>
-                            {$hotlineQuanLyHtml}
-                            <li>Bạn sẽ cần cung cấp Email này để nhận mã xác thực (OTP) nếu yêu cầu hủy sân để hoàn cọc.</li>
-                        </ul>
-                    </div>
-                ";
-
-                Mail::html($noiDungMail, function ($message) use ($bookingData, $dsMaHDStr) {
-                    $message->to($bookingData['email_khach'])
-                            ->subject("Phiếu xác nhận đặt cọc #{$dsMaHDStr} & Vé Đặt Sân - DN Football");
-                });
-            } catch (\Exception $mailEx) {
-                \Illuminate\Support\Facades\Log::error('Lỗi gửi mail vé khách vãng lai: ' . $mailEx->getMessage());
-            }
+            })->afterResponse();
 
             broadcast(new \App\Events\AdminDataUpdated())->toOthers();
             broadcast(new \App\Events\SystemDataUpdated())->toOthers();
 
             $maHoaDonParam = implode(',', $danhSachMaHoaDon);
-            return redirect($frontendUrl . '?vnpay_status=success&ma_hoa_don=' . urlencode($maHoaDonParam) . '#fields-section');
+            $paymentTypeParam = $laThanhToan100 ? 'full' : 'deposit';
+            return redirect($frontendUrl . '?vnpay_status=success&ma_hoa_don=' . urlencode($maHoaDonParam) . '&payment_type=' . $paymentTypeParam . '#fields-section');
 
         } catch (\Exception $e) {
             DB::rollBack();
@@ -2223,23 +2312,26 @@ class DatSanController extends Controller
 
         $tongDaCoc = (float) $listDatSan->where('TrangThai', '!=', 'DaHuy')->sum('TienCoc');
 
-        // Kiểm tra xem hóa đơn đã kết thúc (không còn trận nào DaCoc) hay chưa
-        $daTatToanXong = ($hoaDon->TrangThai === 'HoanThanh') || (!$listDatSan->contains('TrangThai', 'DaCoc') && $listDatSan->contains('TrangThai', 'HoanThanh'));
         $laKhongDen = ($hoaDon->TrangThai === 'KhongDen') || (!$listDatSan->contains('TrangThai', 'DaCoc') && !$listDatSan->contains('TrangThai', 'HoanThanh') && $listDatSan->contains('TrangThai', 'KhongDen'));
+        $daThanhToanDuTruoc = ($hoaDon->TrangThai !== 'DaHuy' && !$laKhongDen && $tongTienHD > 0 && $tongDaCoc >= $tongTienHD);
+        $daTatToanXong = ($hoaDon->TrangThai === 'HoanThanh') || (!$listDatSan->contains('TrangThai', 'DaCoc') && $listDatSan->contains('TrangThai', 'HoanThanh')) || $daThanhToanDuTruoc;
         $tienThanhToanTaiSan = max(0, $tongTienHD - $tongDaCoc);
         $conPhaiThu = ($hoaDon->TrangThai === 'DaHuy' || $daTatToanXong || $laKhongDen) ? 0 : $tienThanhToanTaiSan;
+        $labelTienDaTraTruoc = $daThanhToanDuTruoc ? 'Đã thanh toán trực tuyến:' : 'Tiền cọc đã thanh toán:';
 
         if ($daTatToanXong) {
             $tieuDeChungTu = 'HÓA ĐƠN DỊCH VỤ ĐẶT SÂN';
-            $badgeTrangThaiHD = "<span style='background:#d1fae5; color:#065f46; border:1px solid #6ee7b7; padding:4px 10px; border-radius:4px; font-size:12px; font-weight:800;'>ĐÃ THANH TOÁN ĐỦ 100%</span>";
-            $dongCuoiThanhToanHtml = "
+            $badgeTrangThaiHD = "<span style='background:#d1fae5; color:#065f46; border:1px solid #6ee7b7; padding:4px 10px; border-radius:4px; font-size:12px; font-weight:800;'>ĐÃ THANH TOÁN ĐỦ</span>";
+            $dongTaiSanHtml = ($tienThanhToanTaiSan > 0) ? "
                 <tr>
                     <td style='padding:6px 0; color:#047857;'>Đã thanh toán tại sân:</td>
                     <td style='padding:6px 0; text-align:right; font-weight:700; color:#047857;'>" . number_format($tienThanhToanTaiSan, 0, ',', '.') . "đ</td>
-                </tr>
+                </tr>" : "";
+            $dongCuoiThanhToanHtml = "
+                {$dongTaiSanHtml}
                 <tr style='border-top:2px solid #0f172a;'>
                     <td style='padding:10px 0 2px 0; font-size:14.5px; font-weight:800; color:#0b5d3b;'>CÒN PHẢI THU:</td>
-                    <td style='padding:10px 0 2px 0; text-align:right; font-size:15.5px; font-weight:800; color:#0b5d3b;'>0đ (Đã tất toán)</td>
+                    <td style='padding:10px 0 2px 0; text-align:right; font-size:15.5px; font-weight:800; color:#0b5d3b;'>0đ (" . ($daThanhToanDuTruoc ? 'Đã thanh toán đủ' : 'Đã tất toán') . ")</td>
                 </tr>
             ";
         } elseif ($laKhongDen) {
@@ -2341,7 +2433,7 @@ class DatSanController extends Controller
                                         <td style='padding:7px 0 5px 0; text-align:right; font-weight:800; color:#0f172a;'>" . number_format($tongTienHD, 0, ',', '.') . "đ</td>
                                     </tr>
                                     <tr>
-                                        <td style='padding:5px 0; color:#047857;'>Tiền cọc đã thanh toán:</td>
+                                        <td style='padding:5px 0; color:#047857;'>{$labelTienDaTraTruoc}</td>
                                         <td style='padding:5px 0; text-align:right; font-weight:700; color:#047857;'>" . number_format($tongDaCoc, 0, ',', '.') . "đ</td>
                                     </tr>
                                     {$dongCuoiThanhToanHtml}
@@ -2488,10 +2580,14 @@ class DatSanController extends Controller
 
         $currentUser = auth('sanctum')->user() ?? auth()->user();
         if ($currentUser && $currentUser->VaiTro === 'KhachHang' && $hoaDon->TrangThai !== 'HoanThanh') {
-            return response()->json([
-                'success' => false,
-                'message' => 'Chỉ có thể xuất hóa đơn khi hóa đơn đã ở trạng thái Hoàn thành!'
-            ], 403);
+            $tongDaCocCheck = (float) $hoaDon->datSans->where('TrangThai', '!=', 'DaHuy')->sum('TienCoc');
+            $daTraDu100 = ($hoaDon->TrangThai !== 'DaHuy' && (float) $hoaDon->TongTien > 0 && $tongDaCocCheck >= (float) $hoaDon->TongTien);
+            if (!$daTraDu100) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Chỉ có thể xuất hóa đơn khi hóa đơn đã hoàn thành hoặc đã thanh toán đủ 100%!'
+                ], 403);
+            }
         }
 
         // Sắp xếp toàn bộ các trận trong hóa đơn theo Ngày đá và Khung giờ tăng dần
@@ -2988,6 +3084,43 @@ class DatSanController extends Controller
     }
 
     /**
+     * Trừ giảm TienCoc trên các đặt sân đang hoạt động của Hóa đơn khi hoàn tiền chênh lệch dời lịch
+     * Đảm bảo sum(TienCoc) luôn khớp chính xác với TongTien hóa đơn mới
+     */
+    private static function giamTienCocHoaDonKhiHoanChenhLech($hoaDon, $datSanTarget, float $soTienHoan): void
+    {
+        $conCanTru = $soTienHoan;
+        if ($conCanTru <= 0) return;
+
+        // Ưu tiên trừ trước vào chính ca vừa dời lịch
+        $cocHienTai = (float) $datSanTarget->TienCoc;
+        $truTrucTiep = min($cocHienTai, $conCanTru);
+        if ($truTrucTiep > 0) {
+            $datSanTarget->update(['TienCoc' => max(0, $cocHienTai - $truTrucTiep)]);
+            $conCanTru -= $truTrucTiep;
+        }
+
+        // Nếu vẫn còn dư (trường hợp hóa đơn nhiều trận có KM/VAT dồn), trừ tiếp vào các trận DaCoc khác trong cùng hóa đơn
+        if ($conCanTru > 0 && $hoaDon) {
+            $cacTranKhac = $hoaDon->datSans
+                ->where('TrangThai', 'DaCoc')
+                ->where('MaDatSan', '!=', $datSanTarget->MaDatSan);
+
+            foreach ($cacTranKhac as $tranKhac) {
+                if ($conCanTru <= 0) break;
+                $cocKhac = (float) $tranKhac->TienCoc;
+                $truKhac = min($cocKhac, $conCanTru);
+                if ($truKhac > 0) {
+                    $tranKhac->update(['TienCoc' => max(0, $cocKhac - $truKhac)]);
+                    $conCanTru -= $truKhac;
+                }
+            }
+        }
+
+        $datSanTarget->refresh();
+    }
+
+    /**
      * Hàm dùng chung: Gửi Email xác nhận dời lịch đặt sân (kèm QR Code vé điện tử & thông tin hóa đơn cập nhật)
      * Áp dụng cho cả lúc Khách hàng tự dời lịch lẫn lúc Quản lý sân / Nhân viên dời lịch hộ khách
      */
@@ -3006,7 +3139,9 @@ class DatSanController extends Controller
         $donGiaMoi,
         $tienCocVe,
         $conThuTaiSanHD = null,
-        $laAdminHoTro = false
+        $laAdminHoTro = false,
+        $soTienHoanChenhLech = 0,
+        $laKhachVangLai = false
     ) {
         if (!$emailNhan) {
             return;
@@ -3016,8 +3151,16 @@ class DatSanController extends Controller
             $qrUrl = "https://api.qrserver.com/v1/create-qr-code/?size=150x150&margin=6&data=" . urlencode($maVeRaw);
             $donGiaMoiFormat = number_format((float) $donGiaMoi, 0, ',', '.') . 'đ';
             $tienCocFormat   = number_format((float) $tienCocVe, 0, ',', '.') . 'đ';
-            $conThuHtml      = ($conThuTaiSanHD !== null)
-                ? "<li><strong>Còn thu tại sân (Hóa đơn #{$maHoaDon}):</strong> <span style='color:#e11d48; font-weight:bold;'>" . number_format((float) $conThuTaiSanHD, 0, ',', '.') . "đ</span></li>"
+            $hoanChenhLechHtml = '';
+            if ($soTienHoanChenhLech > 0) {
+                $hoanFmt = number_format((float) $soTienHoanChenhLech, 0, ',', '.') . 'đ';
+                $ghiChuNoiHoan = $laKhachVangLai
+                    ? 'Quản lý/Nhân viên sân hoàn trả trực tiếp cho quý khách'
+                    : 'Đã tự động cộng vào Ví điện tử DN Football của bạn';
+                $hoanChenhLechHtml = "<li><strong>Tiền chênh lệch hoàn lại:</strong> <span style='color:#047857; font-weight:bold;'>+{$hoanFmt}</span> ({$ghiChuNoiHoan})</li>";
+            }
+            $conThuHtml = ($conThuTaiSanHD !== null)
+                ? "<li><strong>Còn thu tại sân (Hóa đơn #{$maHoaDon}):</strong> <span style='color:" . ($conThuTaiSanHD > 0 ? "#e11d48" : "#047857") . "; font-weight:bold;'>" . number_format((float) $conThuTaiSanHD, 0, ',', '.') . "đ" . ($conThuTaiSanHD == 0 ? " (Đã thanh toán đủ 100%)" : "") . "</span></li>"
                 : "";
 
             $loiMoDau = $laAdminHoTro
@@ -3035,7 +3178,8 @@ class DatSanController extends Controller
                             <li><strong>Lịch cũ:</strong> <span style='color:#64748b; text-decoration:line-through;'>{$tenSanCu} — {$gioCuStr} ngày {$ngayCuStr}</span></li>
                             <li><strong>Lịch mới:</strong> <span style='color:#059669; font-weight:bold;'>{$tenSanMoi} — {$gioMoiStr} ngày {$ngayMoiStr}</span></li>
                             <li><strong>Đơn giá khung giờ mới:</strong> <strong>{$donGiaMoiFormat}</strong></li>
-                            <li><strong>Tiền đã đặt cọc (Giữ nguyên):</strong> <span style='color:#047857; font-weight:bold;'>{$tienCocFormat}</span></li>
+                            <li><strong>Tiền đã thanh toán / đặt cọc (cập nhật):</strong> <span style='color:#047857; font-weight:bold;'>{$tienCocFormat}</span></li>
+                            {$hoanChenhLechHtml}
                             {$conThuHtml}
                         </ul>
                     </div>
@@ -3228,8 +3372,10 @@ class DatSanController extends Controller
 
             $maHoaDon = $datSan->MaHoaDonDatSan;
             $conThuTaiSanHD = null;
+            $soTienHoanChenhLech = 0;
+            $maVeRaw = $datSan->MaGiaiDau ? ('GD-' . $datSan->MaGiaiDau) : ('PT-' . $datSan->MaDatSan);
+            $maVeThongBao = '#' . $maVeRaw;
 
-            // Cập nhật DatSan (Giữ nguyên TienCoc theo Cách 2A, cập nhật TongTien mới)
             $datSan->update([
                 'MaSanBong'  => $maSanMoi,
                 'MaKhungGio' => $maKhungGioMoi,
@@ -3237,7 +3383,6 @@ class DatSanController extends Controller
                 'TongTien'   => $donGiaMoi,
             ]);
 
-            // Cập nhật DonGia trong ChiTietHoaDon
             if ($maHoaDon) {
                 DB::table('ChiTietHoaDon')
                     ->where('MaHoaDonDatSan', $maHoaDon)
@@ -3246,31 +3391,45 @@ class DatSanController extends Controller
 
                 self::dongBoHoaDonDatSan($maHoaDon);
 
-                // Kiểm tra Tổng tiền hóa đơn sau khi đổi không được nhỏ hơn Tổng tiền đã cọc của hóa đơn
                 $hdSauDongBo = HoaDonDatSan::with('datSans')->find($maHoaDon);
                 if ($hdSauDongBo) {
                     $tongCocHD = (float) $hdSauDongBo->datSans->where('TrangThai', '!=', 'DaHuy')->sum('TienCoc');
                     if ((float) $hdSauDongBo->TongTien < $tongCocHD) {
-                        DB::rollBack();
-                        return response()->json([
-                            'success' => false,
-                            'message' => 'Tổng tiền hóa đơn sau khi đổi (' . number_format($hdSauDongBo->TongTien, 0, ',', '.') . 'đ) không được nhỏ hơn số tiền đã đặt cọc (' . number_format($tongCocHD, 0, ',', '.') . 'đ). Vui lòng chọn khung giờ/sân khác!'
+                        $soTienHoanChenhLech = round($tongCocHD - (float) $hdSauDongBo->TongTien);
+                        self::giamTienCocHoaDonKhiHoanChenhLech($hdSauDongBo, $datSan, $soTienHoanChenhLech);
+
+                        // Hoàn tiền chênh lệch về Ví khách hàng
+                        $soDuTruoc = (float) $user->SoDuVi;
+                        $soDuSau = $soDuTruoc + $soTienHoanChenhLech;
+                        $user->update(['SoDuVi' => $soDuSau]);
+
+                        GiaoDich::create([
+                            'MaNguoiDung'  => $user->MaNguoiDung,
+                            'LoaiGiaoDich' => 'HoanTienHuySan',
+                            'DongTien'     => 'Cong',
+                            'SoTien'       => $soTienHoanChenhLech,
+                            'SoDuTruoc'    => $soDuTruoc,
+                            'SoDuSau'      => $soDuSau,
+                            'NoiDung'      => "Hoàn tiền chênh lệch dời lịch vé {$maVeThongBao} (HĐ #{$maHoaDon})"
                         ]);
+
+                        $conThuTaiSanHD = 0;
+                    } else {
+                        $conThuTaiSanHD = max(0, (float) $hdSauDongBo->TongTien - $tongCocHD);
                     }
-                    $conThuTaiSanHD = max(0, (float) $hdSauDongBo->TongTien - $tongCocHD);
                 }
             }
 
-            // Gửi thông báo trên hệ thống
-            $maVeRaw = $datSan->MaGiaiDau ? ('GD-' . $datSan->MaGiaiDau) : ('PT-' . $datSan->MaDatSan);
-            $maVeThongBao = '#' . $maVeRaw;
+            $ghiChuHoanTB = $soTienHoanChenhLech > 0
+                ? ' Hệ thống đã hoàn chênh lệch +' . number_format($soTienHoanChenhLech, 0, ',', '.') . 'đ vào ví.'
+                : '';
 
             $quanLyCum = NguoiDung::where('VaiTro', 'QuanLySan')->where('MaCumSan', $sanMoi->MaCumSan)->first();
             if ($quanLyCum) {
                 ThongBao::create([
                     'MaNguoiDung'  => $quanLyCum->MaNguoiDung,
                     'TieuDe'       => "Khách hàng dời lịch đặt sân ({$maVeThongBao})",
-                    'NoiDung'      => "Khách hàng {$user->HoTen} ({$user->SoDienThoai}) vừa dời lịch vé {$maVeThongBao} từ [{$tenSanCu} | {$gioCuStr} ngày {$ngayCuStr}] sang [{$tenSanMoi} | {$gioMoiStr} ngày {$ngayMoiStr}].",
+                    'NoiDung'      => "Khách hàng {$user->HoTen} ({$user->SoDienThoai}) vừa dời lịch vé {$maVeThongBao} từ [{$tenSanCu} | {$gioCuStr} ngày {$ngayCuStr}] sang [{$tenSanMoi} | {$gioMoiStr} ngày {$ngayMoiStr}].{$ghiChuHoanTB}",
                     'LoaiThongBao' => 'DatSan'
                 ]);
             }
@@ -3278,13 +3437,12 @@ class DatSanController extends Controller
             ThongBao::create([
                 'MaNguoiDung'  => $user->MaNguoiDung,
                 'TieuDe'       => "Dời lịch đặt sân thành công ({$maVeThongBao})",
-                'NoiDung'      => "Bạn đã dời lịch thành công từ [{$tenSanCu} | {$gioCuStr} ngày {$ngayCuStr}] sang [{$tenSanMoi} | {$gioMoiStr} ngày {$ngayMoiStr}].",
+                'NoiDung'      => "Bạn đã dời lịch thành công từ [{$tenSanCu} | {$gioCuStr} ngày {$ngayCuStr}] sang [{$tenSanMoi} | {$gioMoiStr} ngày {$ngayMoiStr}].{$ghiChuHoanTB}",
                 'LoaiThongBao' => 'DatSan'
             ]);
 
             DB::commit();
 
-            // GỬI EMAIL XÁC NHẬN DỜI LỊCH CHO KHÁCH HÀNG
             self::guiEmailXacNhanDoiLich(
                 $user->Email,
                 $user->HoTen,
@@ -3300,6 +3458,8 @@ class DatSanController extends Controller
                 $donGiaMoi,
                 $datSan->TienCoc,
                 $conThuTaiSanHD,
+                false,
+                $soTienHoanChenhLech,
                 false
             );
 
@@ -3312,7 +3472,7 @@ class DatSanController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => "Dời lịch thành công sang {$tenSanMoi} ({$gioMoiStr} ngày {$ngayMoiStr})!"
+                'message' => "Dời lịch thành công sang {$tenSanMoi} ({$gioMoiStr} ngày {$ngayMoiStr})!" . $ghiChuHoanTB
             ]);
         } catch (\Exception $e) {
             DB::rollBack();
@@ -3441,6 +3601,10 @@ class DatSanController extends Controller
 
             $maHoaDon = $datSan->MaHoaDonDatSan;
             $conThuTaiSanHD = null;
+            $soTienHoanChenhLech = 0;
+            $laKhachVangLai = ($datSan->MaNguoiDung === null);
+            $maVeRaw = $datSan->MaGiaiDau ? ('GD-' . $datSan->MaGiaiDau) : ('PT-' . $datSan->MaDatSan);
+            $maVeStr = '#' . $maVeRaw;
 
             $datSan->update([
                 'MaSanBong'      => $maSanMoi,
@@ -3450,7 +3614,6 @@ class DatSanController extends Controller
                 'MaNhanVienXuLy' => $userDangNhap->MaNguoiDung
             ]);
 
-            // Nếu là trận thuộc Giải đấu và ngày đá mới nằm ngoài NgayBatDau..NgayKetThuc (ví dụ đá bù do mưa bão), tự động mở rộng khoảng ngày giải đấu
             if ($datSan->MaGiaiDau !== null && $datSan->giaiDau) {
                 $gd = $datSan->giaiDau;
                 if ($ngayDaMoi < $gd->NgayBatDau) {
@@ -3472,40 +3635,63 @@ class DatSanController extends Controller
                 if ($hdSauDongBo) {
                     $tongCocHD = (float) $hdSauDongBo->datSans->where('TrangThai', '!=', 'DaHuy')->sum('TienCoc');
                     if ((float) $hdSauDongBo->TongTien < $tongCocHD) {
-                        DB::rollBack();
-                        return response()->json([
-                            'success' => false,
-                            'message' => 'Tổng tiền hóa đơn sau khi đổi (' . number_format($hdSauDongBo->TongTien, 0, ',', '.') . 'đ) không được nhỏ hơn số tiền khách đã cọc (' . number_format($tongCocHD, 0, ',', '.') . 'đ)!'
-                        ]);
+                        $soTienHoanChenhLech = round($tongCocHD - (float) $hdSauDongBo->TongTien);
+                        self::giamTienCocHoaDonKhiHoanChenhLech($hdSauDongBo, $datSan, $soTienHoanChenhLech);
+
+                        if (!$laKhachVangLai) {
+                            $khachObj = NguoiDung::find($datSan->MaNguoiDung);
+                            if ($khachObj) {
+                                $soDuTruoc = (float) $khachObj->SoDuVi;
+                                $soDuSau = $soDuTruoc + $soTienHoanChenhLech;
+                                $khachObj->update(['SoDuVi' => $soDuSau]);
+
+                                GiaoDich::create([
+                                    'MaNguoiDung'    => $khachObj->MaNguoiDung,
+                                    'MaNhanVienXuLy' => $userDangNhap->MaNguoiDung,
+                                    'LoaiGiaoDich'   => 'HoanTienHuySan',
+                                    'DongTien'       => 'Cong',
+                                    'SoTien'         => $soTienHoanChenhLech,
+                                    'SoDuTruoc'      => $soDuTruoc,
+                                    'SoDuSau'        => $soDuSau,
+                                    'NoiDung'        => "Hỗ trợ dời lịch vé {$maVeStr} (HĐ #{$maHoaDon}) - Hoàn tiền chênh lệch vào ví"
+                                ]);
+                            }
+                        }
+
+                        $conThuTaiSanHD = 0;
+                    } else {
+                        $conThuTaiSanHD = max(0, (float) $hdSauDongBo->TongTien - $tongCocHD);
                     }
-                    $conThuTaiSanHD = max(0, (float) $hdSauDongBo->TongTien - $tongCocHD);
                 }
             }
 
-            $maVeRaw = $datSan->MaGiaiDau ? ('GD-' . $datSan->MaGiaiDau) : ('PT-' . $datSan->MaDatSan);
-            $maVeStr = '#' . $maVeRaw;
+            $ghiChuHoanMsg = '';
+            if ($soTienHoanChenhLech > 0) {
+                $hoanFmt = number_format($soTienHoanChenhLech, 0, ',', '.') . 'đ';
+                $ghiChuHoanMsg = $laKhachVangLai
+                    ? " Cần hoàn trả trực tiếp tiền chênh lệch {$hoanFmt} cho khách vãng lai (đã gửi Email xác nhận)."
+                    : " Đã hoàn tiền chênh lệch +{$hoanFmt} vào ví khách hàng.";
+            }
 
-            if ($datSan->MaNguoiDung !== null) {
+            if (!$laKhachVangLai) {
                 ThongBao::create([
                     'MaNguoiDung'  => $datSan->MaNguoiDung,
                     'TieuDe'       => "Lịch đặt sân {$maVeStr} đã được dời lịch",
-                    'NoiDung'      => "Ban quản lý sân đã hỗ trợ dời lịch vé {$maVeStr} tại {$tenCumSan} từ [{$tenSanCu} | {$gioCuStr} ngày {$ngayCuStr}] sang [{$tenSanMoi} | {$gioMoiStr} ngày {$ngayMoiStr}]. Đơn giá khung giờ mới: " . number_format($donGiaMoi, 0, ',', '.') . "đ.",
+                    'NoiDung'      => "Ban quản lý sân đã hỗ trợ dời lịch vé {$maVeStr} tại {$tenCumSan} từ [{$tenSanCu} | {$gioCuStr} ngày {$ngayCuStr}] sang [{$tenSanMoi} | {$gioMoiStr} ngày {$ngayMoiStr}]. Đơn giá khung giờ mới: " . number_format($donGiaMoi, 0, ',', '.') . "đ.{$ghiChuHoanMsg}",
                     'LoaiThongBao' => 'DatSan'
                 ]);
             }
 
             DB::commit();
 
-            // Lấy email & họ tên của khách (Hỗ trợ cả Khách thành viên có tài khoản VÀ Khách vãng lai)
-            $emailKhach = ($datSan->MaNguoiDung !== null && $datSan->nguoiDung)
+            $emailKhach = (!$laKhachVangLai && $datSan->nguoiDung)
                 ? $datSan->nguoiDung->Email
                 : $datSan->EmailNguoiDat;
 
-            $tenKhach = ($datSan->MaNguoiDung !== null && $datSan->nguoiDung)
+            $tenKhach = (!$laKhachVangLai && $datSan->nguoiDung)
                 ? $datSan->nguoiDung->HoTen
                 : ($datSan->TenNguoiDat ?: 'Quý khách');
 
-            // GỬI EMAIL XÁC NHẬN DỜI LỊCH CHO KHÁCH HÀNG (Cả Thành viên & Vãng lai)
             self::guiEmailXacNhanDoiLich(
                 $emailKhach,
                 $tenKhach,
@@ -3521,10 +3707,12 @@ class DatSanController extends Controller
                 $donGiaMoi,
                 $datSan->TienCoc,
                 $conThuTaiSanHD,
-                true
+                true,
+                $soTienHoanChenhLech,
+                $laKhachVangLai
             );
 
-            if ($datSan->MaNguoiDung !== null) {
+            if (!$laKhachVangLai) {
                 broadcast(new \App\Events\UserDataUpdated($datSan->MaNguoiDung))->toOthers();
             }
             broadcast(new \App\Events\AdminDataUpdated())->toOthers();
@@ -3532,7 +3720,7 @@ class DatSanController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => "Đã dời lịch vé {$maVeStr} sang {$tenSanMoi} ({$gioMoiStr} ngày {$ngayMoiStr}) thành công!"
+                'message' => "Đã dời lịch vé {$maVeStr} sang {$tenSanMoi} ({$gioMoiStr} ngày {$ngayMoiStr}) thành công!{$ghiChuHoanMsg}"
             ]);
         } catch (\Exception $e) {
             DB::rollBack();
