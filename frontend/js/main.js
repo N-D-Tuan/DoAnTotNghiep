@@ -405,8 +405,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const urlParams = new URLSearchParams(window.location.search);
         const vnpayStatus = urlParams.get('vnpay_status');
         const maHoaDonGuest = urlParams.get('ma_hoa_don');
+        const paymentTypeGuest = urlParams.get('payment_type') || 'deposit';
         if (vnpayStatus) {
-            showGuestPaymentResultModal(vnpayStatus, maHoaDonGuest);
+            showGuestPaymentResultModal(vnpayStatus, maHoaDonGuest, paymentTypeGuest);
             window.history.replaceState({}, document.title, window.location.pathname + window.location.hash);
         }
 
@@ -1592,6 +1593,11 @@ function triggerModal(element, time, price, dateStr, kgId) {
 }
 
 let guestSelectedSlots = [];
+let guestPaymentMode = 'coc'; // 'coc' (mặc định 30%) | 'toan_bo' (100% hóa đơn)
+window.setGuestPaymentMode = function(mode) {
+    guestPaymentMode = (mode === 'toan_bo') ? 'toan_bo' : 'coc';
+    openGuestCartModal();
+};
 
 function toggleGuestSlot(element, clusterId, clusterName, pitchId, pitchName, dateDisplay, timeStr, price, kgId) {
     if (element.classList.contains('booked') || element.classList.contains('past')) return;
@@ -1645,6 +1651,7 @@ function updateGuestFloatingCart() {
 
 window.clearGuestCart = function() {
     guestSelectedSlots = [];
+    guestPaymentMode = 'coc';
     
     const allButtons = document.querySelectorAll('.slot-btn.available.selected');
     allButtons.forEach(btn => {
@@ -1693,8 +1700,9 @@ window.openGuestCartModal = function() {
     });
     const totalInvoiceAmount = totalAmount + totalVatAmount;
     const depositAmount = Math.round(totalAmount * 0.3);
+    const isFullPay = (guestPaymentMode === 'toan_bo');
+    const payNowAmount = isFullPay ? totalInvoiceAmount : depositAmount;
 
-    // Khung chi tiết tiền sân + Thuế VAT 8% + Tổng hóa đơn tương tự Khách hàng có tài khoản
     html += `
         <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px 14px; margin-top: 10px; font-size: 0.86rem; color: #334155;">
             <div style="display: flex; justify-content: space-between; margin-bottom: 5px;">
@@ -1705,15 +1713,43 @@ window.openGuestCartModal = function() {
                 <span style="color: #64748b;">Thuế VAT (8%):</span>
                 <strong style="color: #475569;">+${totalVatAmount.toLocaleString('vi-VN')}đ</strong>
             </div>
-            <div style="display: flex; justify-content: space-between; font-size: 0.92rem;">
+            <div style="display: flex; justify-content: space-between; font-size: 0.92rem; margin-bottom: 10px;">
                 <span style="font-weight: 700; color: #0f172a;">Tổng cộng Hóa đơn:</span>
                 <strong style="color: #2563eb;">${totalInvoiceAmount.toLocaleString('vi-VN')}đ</strong>
+            </div>
+
+            <div style="padding-top: 8px; border-top: 1px solid #e2e8f0;">
+                <div style="font-size: 0.8rem; font-weight: 700; color: #334155; margin-bottom: 6px;">Chọn mức thanh toán qua VNPay:</div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                    <label onclick="setGuestPaymentMode('coc')" style="display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; border-radius: 8px; cursor: pointer; border: 1.5px solid ${!isFullPay ? '#16a34a' : '#cbd5e1'}; background: ${!isFullPay ? '#f0fdf4' : '#ffffff'};">
+                        <input type="radio" name="guest_payment_mode" value="coc" ${!isFullPay ? 'checked' : ''} style="margin-top: 2px; accent-color: #16a34a;">
+                        <div>
+                            <div style="font-weight: 700; font-size: 0.82rem; color: #0f172a;">Đặt cọc 30%</div>
+                            <div style="font-size: 0.72rem; color: #64748b;">Trả phần còn lại tại sân</div>
+                        </div>
+                    </label>
+                    <label onclick="setGuestPaymentMode('toan_bo')" style="display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; border-radius: 8px; cursor: pointer; border: 1.5px solid ${isFullPay ? '#2563eb' : '#cbd5e1'}; background: ${isFullPay ? '#eff6ff' : '#ffffff'};">
+                        <input type="radio" name="guest_payment_mode" value="toan_bo" ${isFullPay ? 'checked' : ''} style="margin-top: 2px; accent-color: #2563eb;">
+                        <div>
+                            <div style="font-weight: 700; font-size: 0.82rem; color: #1d4ed8;">Thanh toán 100%</div>
+                            <div style="font-size: 0.72rem; color: #64748b;">Nhận ngay Hóa đơn qua Email</div>
+                        </div>
+                    </label>
+                </div>
             </div>
         </div>
     `;
     
     listContainer.innerHTML = html;
-    document.getElementById('guest-cart-total-deposit').innerText = depositAmount.toLocaleString('vi-VN') + 'đ';
+    const depositTotalEl = document.getElementById('guest-cart-total-deposit');
+    if (depositTotalEl) {
+        depositTotalEl.innerText = payNowAmount.toLocaleString('vi-VN') + 'đ';
+        if (depositTotalEl.previousElementSibling) {
+            depositTotalEl.previousElementSibling.textContent = isFullPay
+                ? 'Thanh toán ngay (100% Hóa đơn):'
+                : 'Tiền cần cọc (30%):';
+        }
+    }
     
     const modal = document.getElementById('guest-cart-modal');
     modal.style.display = 'flex';
@@ -1789,6 +1825,7 @@ window.checkoutGuestBooking = async function() {
             ho_ten: name,
             sdt_khach: phone,
             email_khach: email,
+            loai_thanh_toan: guestPaymentMode,
             slots: guestSelectedSlots
         };
 
@@ -1827,7 +1864,7 @@ window.checkoutGuestBooking = async function() {
 let guestResultTimer = null;
 let guestResultCountdown = null;
 
-window.showGuestPaymentResultModal = function(status, maHoaDon = null) {
+window.showGuestPaymentResultModal = function(status, maHoaDon = null, paymentType = 'deposit') {
     let modal = document.getElementById('guest-payment-result-modal');
     if (!modal) {
         modal = document.createElement('div');
@@ -1846,10 +1883,17 @@ window.showGuestPaymentResultModal = function(status, maHoaDon = null) {
     if (status === 'success') {
         iconHtml = '<i class="fa-solid fa-circle-check" style="font-size: 3.5rem; color: #22C55E;"></i>';
         title = 'Đặt sân thành công!';
-        const hdLabel = invoiceIds.length > 0 ? ` (Mã phiếu: <strong style="color:#22C55E;">#${invoiceIds.join(', #')}</strong>)` : '';
-        message = `Thanh toán cọc qua VNPay đã hoàn tất${hdLabel}. <strong>Phiếu xác nhận đặt cọc</strong> và <strong>Vé điện tử QR</strong> đã được gửi về Email của bạn.<br><br>Hóa đơn điện tử chính thức sẽ được gửi qua Email ngay sau khi bạn hoàn thành trận đấu.`;
+        const isFullPaid = (paymentType === 'full');
+        if (isFullPaid) {
+            const hdLabel = invoiceIds.length > 0 ? ` (Mã HĐ: <strong style="color:#22C55E;">#${invoiceIds.join(', #')}</strong>)` : '';
+            message = `Thanh toán đủ 100% hóa đơn qua VNPay đã hoàn tất${hdLabel}. <strong>Hóa đơn dịch vụ đặt sân chính thức</strong> và <strong>Vé điện tử QR</strong> đã được gửi về Email của bạn.`;
+        } else {
+            const hdLabel = invoiceIds.length > 0 ? ` (Mã phiếu: <strong style="color:#22C55E;">#${invoiceIds.join(', #')}</strong>)` : '';
+            message = `Thanh toán cọc qua VNPay đã hoàn tất${hdLabel}. <strong>Phiếu xác nhận đặt cọc</strong> và <strong>Vé điện tử QR</strong> đã được gửi về Email của bạn.<br><br>Hóa đơn điện tử chính thức sẽ được gửi qua Email ngay sau khi bạn hoàn thành trận đấu.`;
+        }
         btnColor = '#22C55E';
         guestSelectedSlots = [];
+        guestPaymentMode = 'coc';
         updateGuestFloatingCart();
     } else if (status === 'failed') {
         iconHtml = '<i class="fa-solid fa-circle-xmark" style="font-size: 3.5rem; color: #ef4444;"></i>';
@@ -2001,8 +2045,10 @@ window.exportGuestBookingInvoice = async function(maHoaDon) {
             .filter(d => d.TrangThai !== 'DaHuy')
             .reduce((s, d) => s + Number(d.TienCoc || 0), 0);
 
+        const daThanhToanDuTruoc = (hd.TrangThai !== 'DaHuy' && tongTien > 0 && tienCoc >= tongTien);
         const daTatToanXong = (hd.TrangThai === 'HoanThanh') ||
-            (listDatSan.length > 0 && !listDatSan.some(d => d.TrangThai === 'DaCoc') && listDatSan.some(d => d.TrangThai === 'HoanThanh'));
+            (listDatSan.length > 0 && !listDatSan.some(d => d.TrangThai === 'DaCoc') && listDatSan.some(d => d.TrangThai === 'HoanThanh')) ||
+            daThanhToanDuTruoc;
         const tienThanhToanTaiSan = Math.max(0, tongTien - tienCoc);
         const conPhaiThu = (hd.TrangThai === 'DaHuy' || daTatToanXong) ? 0 : tienThanhToanTaiSan;
 
@@ -2084,10 +2130,10 @@ window.exportGuestBookingInvoice = async function(maHoaDon) {
                             ${soTienGiam > 0 ? `<div class="sum-row" style="color:#2563eb;"><span>Chiết khấu khuyến mãi (${kmObj ? kmObj.TenKhuyenMai : 'Voucher'}):</span><strong>-${soTienGiam.toLocaleString('vi-VN')}đ</strong></div>` : ''}
                             <div class="sum-row" style="color:#475569;"><span>Thuế GTGT (VAT 8%):</span><strong>+${thueVAT.toLocaleString('vi-VN')}đ</strong></div>
                             <div class="sum-row" style="border-top:1px solid #cbd5e1; padding-top:7px;"><span><strong>Tổng cộng giá trị Hóa đơn:</strong></span><strong>${tongTien.toLocaleString('vi-VN')}đ</strong></div>
-                            <div class="sum-row" style="color:#047857;"><span>Tiền cọc đã thanh toán:</span><strong>${tienCoc.toLocaleString('vi-VN')}đ</strong></div>
+                            <div class="sum-row" style="color:#047857;"><span>${daThanhToanDuTruoc ? 'Đã thanh toán trước (100%):' : 'Tiền cọc đã thanh toán:'}</span><strong>${tienCoc.toLocaleString('vi-VN')}đ</strong></div>
                             ${daTatToanXong ? `
-                                <div class="sum-row" style="color:#047857;"><span>Đã thanh toán tại sân:</span><strong>${tienThanhToanTaiSan.toLocaleString('vi-VN')}đ</strong></div>
-                                <div class="sum-row" style="border-top:2px solid #0f172a; padding-top:10px; color:#0b5d3b; font-size:15px;"><strong>CÒN PHẢI THU:</strong><strong>0đ (Đã tất toán)</strong></div>
+                                ${tienThanhToanTaiSan > 0 ? `<div class="sum-row" style="color:#047857;"><span>Đã thanh toán tại sân:</span><strong>${tienThanhToanTaiSan.toLocaleString('vi-VN')}đ</strong></div>` : ''}
+                                <div class="sum-row" style="border-top:2px solid #0f172a; padding-top:10px; color:#0b5d3b; font-size:15px;"><strong>CÒN PHẢI THU:</strong><strong>0đ (${daThanhToanDuTruoc ? 'Đã thanh toán đủ 100%' : 'Đã tất toán'})</strong></div>
                             ` : `
                                 <div class="sum-row" style="border-top:2px solid #0f172a; padding-top:10px; color:#e11d48; font-size:15px;"><strong>CÒN THU TẠI SÂN:</strong><strong>${conPhaiThu.toLocaleString('vi-VN')}đ</strong></div>
                             `}

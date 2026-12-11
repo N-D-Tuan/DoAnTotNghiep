@@ -46,6 +46,11 @@ let currentReqStatus = 'All';
 let currentReqType = 'All';
 let currentReqSort = 'newest';
 let currentBookingPurpose = sessionStorage.getItem('dn_football_booking_purpose') || 'normal';
+let currentPaymentMode = 'coc';
+window.setCustomerPaymentMode = function(mode) {
+    currentPaymentMode = (mode === 'toan_bo') ? 'toan_bo' : 'coc';
+    renderCartModalContent();
+};
 let availablePromotions = [];
 let selectedPromotion = null;
 let selectedPromotionsByCluster = {};
@@ -1208,12 +1213,34 @@ function renderCartModalContent() {
                     <span>Tổng thuế VAT (8% trên từng hóa đơn):</span>
                     <strong id="cart-vat-amount">0đ</strong>
                 </div>
-                <div style="display: flex; justify-content: space-between; margin-bottom: 6px; font-size: 0.96rem; color: #0f172a;">
+                <div style="display: flex; justify-content: space-between; margin-bottom: 10px; font-size: 0.96rem; color: #0f172a;">
                     <span style="font-weight: 700;">Tổng cộng thanh toán (${clusterGroups.length} Hóa đơn):</span>
                     <strong id="cart-invoice-total" style="color: #2563eb; font-size: 1.05rem;">0đ</strong>
                 </div>
-                <div style="display: flex; justify-content: space-between; align-items: center; padding-top: 6px; border-top: 1px solid #e2e8f0;">
-                    <span style="font-weight: 700; color: #0f172a;">Tiền cần cọc ngay (<span id="cart-deposit-rate-label">30%</span> giá sân):</span>
+
+                <!-- Chọn hình thức thanh toán: Cọc (mặc định) hoặc Thanh toán đủ 100% -->
+                <div style="margin-bottom: 10px; padding-top: 8px; border-top: 1px solid #e2e8f0;">
+                    <div style="font-size: 0.82rem; font-weight: 700; color: #334155; margin-bottom: 7px;">Hình thức thanh toán qua Ví:</div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                        <label onclick="setCustomerPaymentMode('coc')" style="display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: 10px; cursor: pointer; border: 1.5px solid ${currentPaymentMode === 'coc' ? 'var(--primary)' : '#cbd5e1'}; background: ${currentPaymentMode === 'coc' ? '#f0fdf4' : '#ffffff'};">
+                            <input type="radio" name="customer_payment_mode" value="coc" ${currentPaymentMode === 'coc' ? 'checked' : ''} style="margin-top: 2px; accent-color: var(--primary);">
+                            <div>
+                                <div style="font-weight: 700; font-size: 0.84rem; color: #0f172a;">Đặt cọc trước (${currentBookingPurpose !== 'normal' ? '50%' : '30%'})</div>
+                                <div style="font-size: 0.74rem; color: #64748b;">Thanh toán phần còn lại tại sân</div>
+                            </div>
+                        </label>
+                        <label onclick="setCustomerPaymentMode('toan_bo')" style="display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: 10px; cursor: pointer; border: 1.5px solid ${currentPaymentMode === 'toan_bo' ? '#2563eb' : '#cbd5e1'}; background: ${currentPaymentMode === 'toan_bo' ? '#eff6ff' : '#ffffff'};">
+                            <input type="radio" name="customer_payment_mode" value="toan_bo" ${currentPaymentMode === 'toan_bo' ? 'checked' : ''} style="margin-top: 2px; accent-color: #2563eb;">
+                            <div>
+                                <div style="font-weight: 700; font-size: 0.84rem; color: #1d4ed8;">Thanh toán 100% hóa đơn</div>
+                                <div style="font-size: 0.74rem; color: #64748b;">Nhận ngay Hóa đơn chính thức</div>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+
+                <div style="display: flex; justify-content: space-between; align-items: center; padding-top: 8px; border-top: 1px dashed #cbd5e1;">
+                    <span id="cart-pay-now-label" style="font-weight: 700; color: #0f172a;">Tiền cần cọc ngay (<span id="cart-deposit-rate-label">30%</span> giá sân):</span>
                     <span id="cart-deposit-amount" style="font-size: 1.2rem; font-weight: 800; color: var(--primary);">0đ</span>
                 </div>
             </div>
@@ -1518,14 +1545,22 @@ function cancelPurposeChange() {
 
 function updateCartTotal() {
     const breakdown = calculateCartClustersBreakdown();
-    let depositRate = (currentBookingPurpose !== 'normal') ? 0.5 : 0.3; 
-    let depositAmount = breakdown.totalRawAmount * depositRate;
-    
-    const depositEl = document.getElementById('cart-deposit-amount');
-    if (depositEl) depositEl.innerText = depositAmount.toLocaleString('vi-VN') + 'đ';
+    const depositRate = (currentBookingPurpose !== 'normal') ? 0.5 : 0.3;
+    const isFullPay = (currentPaymentMode === 'toan_bo');
+    const payNowAmount = isFullPay ? breakdown.totalInvoice : (breakdown.totalRawAmount * depositRate);
 
-    const rateLabelEl = document.getElementById('cart-deposit-rate-label');
-    if (rateLabelEl) rateLabelEl.innerText = (depositRate * 100) + '%';
+    const payLabelEl = document.getElementById('cart-pay-now-label');
+    if (payLabelEl) {
+        payLabelEl.innerHTML = isFullPay
+            ? `Thanh toán ngay (<span style="color:#2563eb;">100% Hóa đơn</span>):`
+            : `Tiền cần cọc ngay (<span id="cart-deposit-rate-label">${depositRate * 100}%</span> giá sân):`;
+    }
+
+    const depositEl = document.getElementById('cart-deposit-amount');
+    if (depositEl) {
+        depositEl.innerText = payNowAmount.toLocaleString('vi-VN') + 'đ';
+        depositEl.style.color = isFullPay ? '#2563eb' : 'var(--primary)';
+    }
 
     const vatEl = document.getElementById('cart-vat-amount');
     if (vatEl) vatEl.innerText = breakdown.totalVAT.toLocaleString('vi-VN') + 'đ';
@@ -1596,6 +1631,7 @@ function clearAllSlots() {
     selectedSlots = [];
     selectedPromotion = null;
     selectedPromotionsByCluster = {};
+    currentPaymentMode = 'coc';
 
     slotsToRemove.forEach(slot => {
         updateSlotUI(slot, false);
@@ -1610,7 +1646,7 @@ function clearAllSlots() {
     if (alertBox) alertBox.style.display = 'none';
 }
 
-function showCustomerBookingModal(title, message, isSuccess = true, actionType = null, maHoaDon = null, maHoaDons = []) {
+function showCustomerBookingModal(title, message, isSuccess = true, actionType = null, maHoaDon = null, maHoaDons = [], isFullPaid = false) {
     let modal = document.getElementById('customer-booking-result-modal');
     if (!modal) {
         modal = document.createElement('div');
@@ -1662,7 +1698,11 @@ function showCustomerBookingModal(title, message, isSuccess = true, actionType =
     }
 
     const invoiceNoteHtml = (isSuccess && invoiceList.length > 0)
-        ? `<div style="margin-top:8px; color:#0f172a; font-weight:600;">Phiếu xác nhận đặt cọc (#${invoiceList.join(', #')}) và Vé điện tử QR đã được gửi về Email của bạn.</div>`
+        ? `<div style="margin-top:8px; color:#0f172a; font-weight:600;">${
+            isFullPaid
+                ? `Hóa đơn dịch vụ đặt sân (#${invoiceList.join(', #')}) đã thanh toán đủ 100% và Vé điện tử QR đã được gửi về Email của bạn.`
+                : `Phiếu xác nhận đặt cọc (#${invoiceList.join(', #')}) và Vé điện tử QR đã được gửi về Email của bạn.`
+        }</div>`
         : '';
 
     modal.innerHTML = `
@@ -1832,6 +1872,7 @@ async function checkoutBooking() {
         const payload = {
             slots: selectedSlots,
             purpose: currentBookingPurpose,
+            loai_thanh_toan: currentPaymentMode,
             ma_khuyen_mai: selectedPromotion ? selectedPromotion.MaKhuyenMai : null,
             khuyen_mai_theo_cum: khuyenMaiTheoCumPayload
         };
@@ -1851,6 +1892,7 @@ async function checkoutBooking() {
         if (data.success) {
             const bookedSlots = [...selectedSlots];
             const totalSlotsCount = bookedSlots.length;
+            const isFullPaid = Boolean(data.da_thanh_toan_du || currentPaymentMode === 'toan_bo');
 
             syncUserWallet();
 
@@ -1864,6 +1906,7 @@ async function checkoutBooking() {
             selectedSlots = [];
             selectedPromotion = null;
             selectedPromotionsByCluster = {};
+            currentPaymentMode = 'coc';
             saveToSession();
 
             const cartModal = document.getElementById('cart-modal');
@@ -1871,11 +1914,12 @@ async function checkoutBooking() {
 
             showCustomerBookingModal(
                 'Đặt sân thành công!',
-                data.message || `Bạn đã đặt thành công <strong>${totalSlotsCount} khung giờ</strong>. Tiền cọc đã được trừ trực tiếp từ ví của bạn.`,
+                data.message || `Bạn đã đặt thành công <strong>${totalSlotsCount} khung giờ</strong>.`,
                 true,
                 null,
                 data.ma_hoa_don || null,
-                data.ma_hoa_dons || []
+                data.ma_hoa_dons || [],
+                isFullPaid
             );
         } else {
             if (data.failed_slot_ids && data.failed_slot_ids.length > 0) {
@@ -3593,15 +3637,17 @@ function applyBookingFiltersAndRender() {
             const soTienGiamHD = Math.max(0, tongTienSanGocHD - tienSauGiamHD);
 
             const tienCocHD = (hd && hd.TienDaCoc !== undefined) ? Number(hd.TienDaCoc) : allInvoiceMatches.reduce((s, m) => s + Number(m.TienCoc), 0);
-            const conLaiHD = (trangThaiHD === 'DaHuy') ? 0 : Math.max(0, tongTienHD - tienCocHD);
+            const conLaiHD = (trangThaiHD === 'DaHuy' || trangThaiHD === 'HoanThanh' || trangThaiHD === 'KhongDen') ? 0 : Math.max(0, tongTienHD - tienCocHD);
             const soTranDaCoc = allInvoiceMatches.filter(m => m.TrangThai === 'DaCoc').length;
             const ngayTaoStr = hd?.NgayTao ? new Date(hd.NgayTao).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }) : formatDate(group.matches[0].NgayDa);
             const justBookedBadge = isJustBooked(hd?.NgayTao, trangThaiHD)
                 ? `<span style="padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 800; background: #16a34a; color: #fff;">Mới đặt</span>`
                 : '';
 
+            const daThanhToanDu100 = (trangThaiHD !== 'DaHuy' && tongTienHD > 0 && tienCocHD >= tongTienHD);
+
             let invoiceActionsHtml = '';
-            if (group.maHoaDon && trangThaiHD === 'HoanThanh') {
+            if (group.maHoaDon && (trangThaiHD === 'HoanThanh' || daThanhToanDu100)) {
                 invoiceActionsHtml += `
                     <button type="button" class="btn-outline-sm" style="background:#eff6ff; color:#2563eb; border-color:#bfdbfe; padding:7px 13px; border-radius:8px; font-weight:700; display:inline-flex; align-items:center; gap:6px;" onclick="printCustomerBookingInvoice('${group.maHoaDon}')">
                         <i class="fa-solid fa-print"></i> Xuất hóa đơn
@@ -3717,7 +3763,7 @@ function applyBookingFiltersAndRender() {
                                 ${(tenKMHD && soTienGiamHD > 0) ? `<span>Khuyến mãi: <strong style="color:#16a34a;"><i class="fa-solid fa-ticket"></i> ${tenKMHD} (-${soTienGiamHD.toLocaleString('vi-VN')}đ)</strong></span>` : ''}
                                 <span>Thuế VAT: <strong style="color:#475569;">${thueVATHD.toLocaleString('vi-VN')}đ</strong></span>
                                 <span>Tổng hóa đơn: <strong style="color:#0f172a;">${tongTienHD.toLocaleString('vi-VN')}đ</strong></span>
-                                <span>Đã cọc: <strong style="color:#047857;">${tienCocHD.toLocaleString('vi-VN')}đ</strong></span>
+                                <span>${daThanhToanDu100 ? 'Đã thanh toán (100%):' : 'Đã cọc:'} <strong style="color:#047857;">${tienCocHD.toLocaleString('vi-VN')}đ</strong></span>
                                 <span>Còn thu tại sân: <strong style="color:#ea580c;">${conLaiHD.toLocaleString('vi-VN')}đ</strong></span>
                             </div>
                         </div>
@@ -3818,7 +3864,13 @@ function applyBookingFiltersAndRender() {
             const existingTourReview = matchedWithReview ? (matchedWithReview.danh_gia || matchedWithReview.danhGia) : null;
             const representativeMatch = gd.matches.find(m => m.TrangThai === 'HoanThanh') || firstMatch;
 
-            const btnExportInvoiceTour = (gd.maHoaDon && trangThaiHDTour === 'HoanThanh')
+            const hdTour = gd.hoaDonObj;
+            const thueVATHDTour = hdTour ? Number(hdTour.ThueVAT || 0) : Math.floor((gd.totalTienSanGoc * 0.08) / 1000) * 1000;
+            const tongTienHDTour = hdTour ? Number(hdTour.TongTien ?? hdTour.TongTienSan) : (gd.totalTienSanGoc + thueVATHDTour + gd.totalCocKhongDen);
+            const conLaiHDTour = (trangThaiHDTour === 'DaHuy' || trangThaiHDTour === 'HoanThanh' || trangThaiHDTour === 'KhongDen') ? 0 : Math.max(0, tongTienHDTour - gd.totalCoc);
+            const daThanhToanDu100Tour = (trangThaiHDTour !== 'DaHuy' && tongTienHDTour > 0 && gd.totalCoc >= tongTienHDTour);
+
+            const btnExportInvoiceTour = (gd.maHoaDon && (trangThaiHDTour === 'HoanThanh' || daThanhToanDu100Tour))
                 ? `<button type="button" class="btn-outline-sm" style="background:#eff6ff; color:#2563eb; border-color:#bfdbfe; padding:7px 13px; border-radius:8px; font-weight:700;" onclick="event.stopPropagation(); printCustomerBookingInvoice('${gd.maHoaDon}')"><i class="fa-solid fa-print"></i> Xuất hóa đơn</button>`
                 : '';
 
@@ -3863,11 +3915,7 @@ function applyBookingFiltersAndRender() {
                 ? `<span style="padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 800; background: #4338ca; color: #fff; margin-left: 8px;">Mới đặt</span>`
                 : '';
 
-            const hdTour = gd.hoaDonObj;
-            const thueVATHDTour = hdTour ? Number(hdTour.ThueVAT || 0) : Math.floor((gd.totalTienSanGoc * 0.08) / 1000) * 1000;
-            const tongTienHDTour = hdTour ? Number(hdTour.TongTien ?? hdTour.TongTienSan) : (gd.totalTienSanGoc + thueVATHDTour + gd.totalCocKhongDen);
-            const conLaiHDTour = (trangThaiHDTour === 'DaHuy') ? 0 : Math.max(0, tongTienHDTour - gd.totalCoc);
-
+            
             gd.matches.sort((a, b) => {
                 const pA = STATUS_PRIORITY[a.TrangThai] || 99;
                 const pB = STATUS_PRIORITY[b.TrangThai] || 99;
@@ -4366,8 +4414,10 @@ window.printCustomerBookingInvoice = async function(maHoaDon) {
             .filter(d => d.TrangThai !== 'DaHuy')
             .reduce((s, d) => s + Number(d.TienCoc || 0), 0);
 
+        const daThanhToanDuTruoc = (hd.TrangThai !== 'DaHuy' && tongTien > 0 && tienCoc >= tongTien);
         const daTatToanXong = (hd.TrangThai === 'HoanThanh') ||
-            (listDatSan.length > 0 && !listDatSan.some(d => d.TrangThai === 'DaCoc') && listDatSan.some(d => d.TrangThai === 'HoanThanh'));
+            (listDatSan.length > 0 && !listDatSan.some(d => d.TrangThai === 'DaCoc') && listDatSan.some(d => d.TrangThai === 'HoanThanh')) ||
+            daThanhToanDuTruoc;
         const tienThanhToanTaiSan = Math.max(0, tongTien - tienCoc);
         const conPhaiThu = (hd.TrangThai === 'DaHuy' || daTatToanXong) ? 0 : tienThanhToanTaiSan;
 
@@ -4449,10 +4499,10 @@ window.printCustomerBookingInvoice = async function(maHoaDon) {
                             ${soTienGiam > 0 ? `<div class="sum-row" style="color:#2563eb;"><span>Chiết khấu khuyến mãi (${kmObj ? kmObj.TenKhuyenMai : 'Voucher'}):</span><strong>-${soTienGiam.toLocaleString('vi-VN')}đ</strong></div>` : ''}
                             <div class="sum-row" style="color:#475569;"><span>Thuế GTGT (VAT 8%):</span><strong>+${thueVAT.toLocaleString('vi-VN')}đ</strong></div>
                             <div class="sum-row" style="border-top:1px solid #cbd5e1; padding-top:7px;"><span><strong>Tổng cộng giá trị Hóa đơn:</strong></span><strong>${tongTien.toLocaleString('vi-VN')}đ</strong></div>
-                            <div class="sum-row" style="color:#047857;"><span>Tiền cọc đã thanh toán:</span><strong>${tienCoc.toLocaleString('vi-VN')}đ</strong></div>
+                            <div class="sum-row" style="color:#047857;"><span>${daThanhToanDuTruoc ? 'Đã thanh toán trước (100%):' : 'Tiền cọc đã thanh toán:'}</span><strong>${tienCoc.toLocaleString('vi-VN')}đ</strong></div>
                             ${daTatToanXong ? `
-                                <div class="sum-row" style="color:#047857;"><span>Đã thanh toán tại sân:</span><strong>${tienThanhToanTaiSan.toLocaleString('vi-VN')}đ</strong></div>
-                                <div class="sum-row" style="border-top:2px solid #0f172a; padding-top:10px; color:#0b5d3b; font-size:15px;"><strong>CÒN PHẢI THU:</strong><strong>0đ (Đã tất toán)</strong></div>
+                                ${tienThanhToanTaiSan > 0 ? `<div class="sum-row" style="color:#047857;"><span>Đã thanh toán tại sân:</span><strong>${tienThanhToanTaiSan.toLocaleString('vi-VN')}đ</strong></div>` : ''}
+                                <div class="sum-row" style="border-top:2px solid #0f172a; padding-top:10px; color:#0b5d3b; font-size:15px;"><strong>CÒN PHẢI THU:</strong><strong>0đ (${daThanhToanDuTruoc ? 'Đã thanh toán đủ 100%' : 'Đã tất toán'})</strong></div>
                             ` : `
                                 <div class="sum-row" style="border-top:2px solid #0f172a; padding-top:10px; color:#e11d48; font-size:15px;"><strong>CÒN THU TẠI SÂN:</strong><strong>${conPhaiThu.toLocaleString('vi-VN')}đ</strong></div>
                             `}
@@ -8618,6 +8668,8 @@ function calculateCustomerInvoiceAfterReschedule(newSlotPrice) {
     const tongHoaDonMoi = tienSauGiam + thueVATMoi + tongCocKhongDen;
     const conThuTaiSanMoi = Math.max(0, tongHoaDonMoi - tongDaCoc);
 
+    const tienHoanChenhLech = Math.max(0, tongDaCoc - tongHoaDonMoi);
+
     return {
         tongTienSanGocMoi,
         soTienGiam,
@@ -8625,7 +8677,8 @@ function calculateCustomerInvoiceAfterReschedule(newSlotPrice) {
         tongHoaDonMoi,
         tongDaCoc,
         conThuTaiSanMoi,
-        isInvalidBelowDeposit: tongHoaDonMoi < tongDaCoc
+        tienHoanChenhLech,
+        isInvalidBelowDeposit: false
     };
 }
 
@@ -8667,7 +8720,11 @@ function renderCustomerReschedulePriceSummary() {
                 <span style="font-weight: 700; color: #0f172a;">Còn thu tại sân (Đã tính chênh lệch):</span>
                 <strong style="color: #ea580c; font-size: 1.08rem;">${calc.conThuTaiSanMoi.toLocaleString('vi-VN')}đ</strong>
             </div>
-            ${calc.isInvalidBelowDeposit ? `<div style="margin-top:6px; color:#dc2626; font-weight:700; font-size:0.82rem;"><i class="fa-solid fa-triangle-exclamation"></i> Tổng hóa đơn mới thấp hơn số tiền đã cọc, vui lòng chọn khung giờ khác!</div>` : ''}
+            ${calc.tienHoanChenhLech > 0 ? `
+                <div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:#ecfdf5; border:1px solid #6ee7b7; color:#047857; font-weight:700; font-size:0.84rem;">
+                    <i class="fa-solid fa-rotate-left"></i> Đổi sang khung giờ rẻ hơn — Hệ thống sẽ tự động hoàn chênh lệch <strong>+${calc.tienHoanChenhLech.toLocaleString('vi-VN')}đ</strong> về Ví của bạn!
+                </div>
+            ` : ''}
         </div>
     `;
 }
@@ -8706,15 +8763,6 @@ window.openCustomerRescheduleConfirmModal = function() {
     if (!customerRescheduleState.booking || !customerRescheduleState.selectedKhungGioId) return;
 
     const calc = calculateCustomerInvoiceAfterReschedule(customerRescheduleState.selectedPrice);
-    if (calc.isInvalidBelowDeposit) {
-        const alertBox = document.getElementById('customer-reschedule-alert');
-        if (alertBox) {
-            alertBox.textContent = 'Tổng tiền hóa đơn sau khi đổi không được nhỏ hơn số tiền bạn đã đặt cọc!';
-            alertBox.className = 'modal-alert error';
-            alertBox.style.display = 'block';
-        }
-        return;
-    }
 
     const item = customerRescheduleState.booking;
     const oldPitchName = item.san_bong ? item.san_bong.TenSan : 'Sân';
@@ -8746,7 +8794,10 @@ window.openCustomerRescheduleConfirmModal = function() {
                 <div><span style="color:#64748b;">Lịch cũ:</span> <strong>${oldPitchName}</strong> &bull; ${oldTimeStr} (${oldDateStr})</div>
                 <div style="color:#059669;"><span style="color:#64748b;">Lịch mới:</span> <strong>${newPitchName} &bull; ${newTimeStr} (${newDateStr})</strong></div>
                 <div><span style="color:#64748b;">Đơn giá khung giờ mới:</span> <strong>${customerRescheduleState.selectedPrice.toLocaleString('vi-VN')}đ</strong></div>
-                <div style="border-top:1px dashed #cbd5e1; margin-top:6px; padding-top:6px;"><span style="color:#64748b;">Còn thu tại sân (HĐ):</span> <strong style="color:#ea580c;">${calc.conThuTaiSanMoi.toLocaleString('vi-VN')}đ</strong></div>
+                ${calc.tienHoanChenhLech > 0
+                    ? `<div style="border-top:1px dashed #cbd5e1; margin-top:6px; padding-top:6px;"><span style="color:#64748b;">Hoàn chênh lệch về Ví:</span> <strong style="color:#047857;">+${calc.tienHoanChenhLech.toLocaleString('vi-VN')}đ</strong></div>`
+                    : `<div style="border-top:1px dashed #cbd5e1; margin-top:6px; padding-top:6px;"><span style="color:#64748b;">Còn thu tại sân (HĐ):</span> <strong style="color:#ea580c;">${calc.conThuTaiSanMoi.toLocaleString('vi-VN')}đ</strong></div>`
+                }
             </div>
 
             <div style="display: flex; gap: 12px; justify-content: center;">
@@ -8790,6 +8841,7 @@ window.executeCustomerReschedule = async function() {
         if (res.ok && data.success) {
             closeCustomerRescheduleModal();
             showToast(data.message || 'Dời lịch đặt sân thành công!');
+            syncUserWallet();
             loadMyBookingsData();
             loadNotifications();
         } else {
