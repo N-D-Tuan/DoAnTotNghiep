@@ -3441,6 +3441,7 @@ function renderLichLamViecStaff() {
                         ${thangOptions}
                     </select>
                     <button class="btn-outline-sm" onclick="loadStaffHistoryData()"><i class="fa-solid fa-rotate-right"></i> Tải lại</button>
+                    <span style="font-size: 0.82rem; color: #64748b; margin-left: auto;"><i class="fa-solid fa-circle-info" style="color: var(--primary);"></i> Nhấp vào từng ca để xem báo cáo năng suất & xuất PDF</span>
                 </div>
                 
                 <div class="table-responsive">
@@ -4289,15 +4290,25 @@ function renderStaffHistoryPagination() {
         if (item.LyDoDieuChinh) ghiChuHtml += `<div style="font-size: 0.8rem; color: #ef4444; font-style: italic; margin-top: 4px;">QL: ${item.LyDoDieuChinh}</div>`;
         if (!ghiChuHtml) ghiChuHtml = '<span style="color: #cbd5e1;">-</span>';
 
+        const shiftRowId = item.ID || item.MaLichLamViec;
         html += `
-            <tr style="border-bottom: 1px solid #f1f5f9;">
+            <tr onclick="openStaffShiftReportModal('${shiftRowId}')"
+                style="border-bottom: 1px solid #f1f5f9; cursor: pointer; transition: background-color 0.15s;"
+                onmouseover="this.style.backgroundColor='#f0fdf4'"
+                onmouseout="this.style.backgroundColor=''"
+                title="Nhấp để xem báo cáo năng suất & xuất PDF ca này">
                 <td>
                     <strong style="color: var(--text-dark);">${dayName}</strong><br>
                     <span style="font-size: 0.85rem; color: var(--text-muted);">${dateStr}</span>
                 </td>
-                <td>
-                    <strong style="color: var(--primary);">${tenCa}</strong><br>
-                    <span style="font-size: 0.85rem; color: var(--text-muted);"><i class="fa-solid fa-user-tag"></i> Vị trí: ${role}</span>
+                <td style="white-space: nowrap;">
+                    <div style="display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap;">
+                        <strong style="color: var(--primary);">${tenCa}</strong>
+                        ${timeStr ? `<span style="font-size: 0.78rem; color: #64748b; white-space: nowrap;">(${timeStr})</span>` : ''}
+                    </div>
+                    <div style="font-size: 0.85rem; color: var(--text-muted); margin-top: 2px; white-space: nowrap;">
+                        <i class="fa-solid fa-user-tag"></i> Vị trí: ${role}
+                    </div>
                 </td>
                 <td style="text-align: center;">
                     <span style="padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: bold; ${bgDuyet}">${iconDuyet} ${txtDuyet}</span>
@@ -6695,4 +6706,410 @@ window.exportRevenueStatsPDF = async function(mode = 'admin') {
     } catch (e) {
         showSystemModal('Lỗi', 'Không thể xuất báo cáo thống kê!', 'error');
     }
+};
+
+// ======================================================
+// BÁO CÁO NĂNG SUẤT LÀM VIỆC TRONG CA (MODAL + XUẤT PDF)
+// ======================================================
+let currentStaffShiftReportState = null;
+
+function calcShiftBookingActualRevenue(ds) {
+    if (ds.TrangThai === 'KhongDen') {
+        return Number(ds.TienCoc || 0);
+    }
+    const donGia = Number(ds.TongTien || 0);
+    const vat = Math.floor((donGia * 0.08) / 1000) * 1000;
+    return donGia + vat;
+}
+
+window.openStaffShiftReportModal = async function(lichId) {
+    const shiftItem = allStaffHistoryData.find(x => String(x.ID || x.MaLichLamViec) === String(lichId));
+    if (!shiftItem) return;
+
+    const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
+    const ca = shiftItem.ca_lam_viec || shiftItem.caLamViec || {};
+    const tenCa = ca.TenCa || 'Ca làm việc';
+    const timeStr = (ca.GioBatDau && ca.GioKetThuc)
+        ? `${ca.GioBatDau.substring(0, 5)} - ${ca.GioKetThuc.substring(0, 5)}`
+        : '--';
+    const roleLabel = shiftItem.CongViec === 'ThuNgan' ? 'Thu Ngân' : 'Phục Vụ';
+    const dObj = new Date(shiftItem.NgayLam + 'T00:00:00');
+    const dayName = ['Chủ Nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'][dObj.getDay()];
+    const dateFmt = shiftItem.NgayLam ? shiftItem.NgayLam.split('-').reverse().join('/') : '--';
+
+    let modal = document.getElementById('staff-shift-report-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'staff-shift-report-modal';
+        modal.className = 'modal-overlay';
+        modal.style.cssText = 'display: none; z-index: 10020; align-items: center; justify-content: center;';
+        modal.onclick = function(e) {
+            if (e.target === modal) closeStaffShiftReportModal();
+        };
+        document.body.appendChild(modal);
+    }
+
+    modal.innerHTML = `
+        <div class="modal-content" style="max-width: 820px; width: 95%; padding: 0; border-radius: 16px; overflow: hidden; background: #ffffff; max-height: 90vh; display: flex; flex-direction: column;">
+            <div style="padding: 16px 22px; background: linear-gradient(135deg, #0b5d3b 0%, #15803d 100%); color: #ffffff; display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                    <h3 style="margin: 0; font-size: 1.15rem; font-weight: 800;">
+                        <i class="fa-solid fa-chart-line" style="color: #fde047; margin-right: 8px;"></i>Báo cáo Năng suất Ca Làm Việc
+                    </h3>
+                    <div style="font-size: 0.82rem; opacity: 0.92; margin-top: 3px;">
+                        <strong>${tenCa}</strong> (${timeStr}) &bull; ${dayName}, ${dateFmt} &bull; Vị trí: <strong>${roleLabel}</strong>
+                    </div>
+                </div>
+                <i class="fa-solid fa-xmark" style="cursor: pointer; font-size: 1.25rem;" onclick="closeStaffShiftReportModal()"></i>
+            </div>
+
+            <div id="staff-shift-report-body" style="padding: 20px 22px; overflow-y: auto; flex: 1;">
+                <div style="text-align: center; padding: 45px 20px; color: var(--text-muted);">
+                    <i class="fa-solid fa-spinner fa-spin text-primary" style="font-size: 2rem;"></i>
+                    <div style="margin-top: 10px;">Đang tổng hợp dữ liệu các đặt sân đã chốt trong ca...</div>
+                </div>
+            </div>
+
+            <div style="padding: 14px 22px; background: #f8fafc; border-top: 1px solid #e2e8f0; display: flex; justify-content: flex-end; gap: 10px;">
+                <button type="button" class="btn-outline" style="width: auto; padding: 9px 22px; border-radius: 10px;" onclick="closeStaffShiftReportModal()">Đóng</button>
+                <button type="button" id="btn-export-staff-shift-pdf" class="btn-primary" disabled style="width: auto; padding: 9px 22px; border-radius: 10px; background: #1d4ed8; border-color: #1d4ed8; font-weight: 700; opacity: 0.6;" onclick="exportStaffShiftReportPDF()">
+                    <i class="fa-solid fa-file-pdf" style="margin-right: 6px;"></i> Xuất báo cáo
+                </button>
+            </div>
+        </div>
+    `;
+    modal.style.display = 'flex';
+
+    try {
+        const res = await fetch(`${API_BASE_URL}/admin/dat-san`);
+        const json = await res.json();
+        const allBookings = (json && json.success && Array.isArray(json.data)) ? json.data : [];
+
+        const myId = String(currentUser.MaNguoiDung || currentUser.ID || '');
+        const myCumSan = String(currentUser.MaCumSan || currentUser.ID_CumSan || '');
+
+        const shiftStart = timeStrToMinutesStaff(ca.GioBatDau);
+        let shiftEnd = timeStrToMinutesStaff(ca.GioKetThuc);
+        if (shiftEnd === 0 && shiftStart > 0) shiftEnd = 1440;
+
+        // Lọc các đặt sân đã chốt (HoanThanh / KhongDen) do chính nhân viên này xử lý trong đúng ngày & khung giờ của ca
+        const settledInShift = allBookings.filter(ds => {
+            if (!ds.san_bong || String(ds.san_bong.MaCumSan || ds.san_bong.ID_CumSan) !== myCumSan) return false;
+            if (String(ds.MaNhanVienXuLy || ds.ID_NhanVienXuLy || '') !== myId) return false;
+            if (ds.TrangThai !== 'HoanThanh' && ds.TrangThai !== 'KhongDen') return false;
+            if (String(ds.NgayDa || '').substring(0, 10) !== String(shiftItem.NgayLam || '').substring(0, 10)) return false;
+
+            if (ca.GioBatDau && ca.GioKetThuc && ds.khung_gio) {
+                const mStart = timeStrToMinutesStaff(ds.khung_gio.GioBatDau);
+                let mEnd = timeStrToMinutesStaff(ds.khung_gio.GioKetThuc);
+                if (mEnd === 0 && mStart > 0) mEnd = 1440;
+                return (mStart < shiftEnd && mEnd > shiftStart);
+            }
+            return true;
+        }).sort((a, b) => (a.khung_gio?.GioBatDau || '').localeCompare(b.khung_gio?.GioBatDau || ''));
+
+        const soHoanThanh = settledInShift.filter(b => b.TrangThai === 'HoanThanh').length;
+        const soKhongDen = settledInShift.filter(b => b.TrangThai === 'KhongDen').length;
+        const uniqueInvoices = new Set(settledInShift.map(b => b.MaHoaDonDatSan).filter(Boolean));
+        const tongDoanhThuChot = settledInShift.reduce((sum, b) => sum + calcShiftBookingActualRevenue(b), 0);
+
+        const donGiaCa = shiftItem.CongViec === 'ThuNgan'
+            ? Number(ca.LuongThuNgan || 0)
+            : Number(ca.LuongPhucVu || 0);
+        const luongCoBan = shiftItem.TrangThaiDiemDanh === 'DaLam' ? donGiaCa : 0;
+        const tienThuong = Number(shiftItem.TienThuong || 0);
+        const tienPhat = Number(shiftItem.TienPhat || 0);
+        const thucLinhCa = luongCoBan + tienThuong - tienPhat;
+
+        const diemDanhText = shiftItem.TrangThaiDiemDanh === 'DaLam'
+            ? (shiftItem.SoPhutDiMuon > 0 ? `Có mặt (Trễ ${formatMinutesToHours(shiftItem.SoPhutDiMuon)})` : 'Có mặt (Đúng giờ)')
+            : 'Vắng mặt';
+
+        currentStaffShiftReportState = {
+            shiftItem,
+            ca,
+            tenCa,
+            timeStr,
+            roleLabel,
+            dayName,
+            dateFmt,
+            diemDanhText,
+            currentUser,
+            clusterName: window.currentClusterNameStaff || 'Cơ sở DN Football',
+            settledInShift,
+            stats: {
+                tongChot: settledInShift.length,
+                soHoanThanh,
+                soKhongDen,
+                soHoaDon: uniqueInvoices.size,
+                tongDoanhThuChot,
+                luongCoBan,
+                tienThuong,
+                tienPhat,
+                thucLinhCa
+            }
+        };
+
+        const rowsHtml = settledInShift.length > 0
+            ? settledInShift.map((b, idx) => {
+                const maVe = (b.MaGiaiDau || b.ID_GiaiDau) ? `GD-${b.MaGiaiDau || b.ID_GiaiDau}` : `PT-${b.MaDatSan || b.ID}`;
+                const maHD = b.MaHoaDonDatSan ? `#${b.MaHoaDonDatSan}` : '--';
+                const tenKhach = b.ID_NguoiDung ? (b.nguoi_dung?.HoTen || 'Khách hàng') : (b.TenNguoiDat || 'Khách vãng lai');
+                const sdtKhach = b.ID_NguoiDung ? (b.nguoi_dung?.SoDienThoai || '') : (b.SDTNguoiDat || '');
+                const tenSan = b.san_bong?.TenSan || 'Sân bóng';
+                const gioDa = b.khung_gio ? `${b.khung_gio.GioBatDau.substring(0, 5)} - ${b.khung_gio.GioKetThuc.substring(0, 5)}` : '';
+                const isHT = b.TrangThai === 'HoanThanh';
+                const stBadge = isHT
+                    ? `<span style="background:#d1fae5; color:#047857; padding:3px 9px; border-radius:99px; font-size:0.76rem; font-weight:700; white-space:nowrap;">Hoàn thành</span>`
+                    : `<span style="background:#e2e8f0; color:#475569; padding:3px 9px; border-radius:99px; font-size:0.76rem; font-weight:700; white-space:nowrap;">Không đến</span>`;
+                const thucThu = calcShiftBookingActualRevenue(b);
+
+                return `
+                    <tr>
+                        <td style="text-align:center;">${idx + 1}</td>
+                        <td style="text-align:center; font-family:monospace; font-weight:700; color:#0b5d3b; white-space:nowrap;">${maHD}</td>
+                        <td style="text-align:center; font-family:monospace; font-weight:700; white-space:nowrap;">#${maVe}</td>
+                        <td>
+                            <strong style="color:#0f172a;">${tenKhach}</strong>
+                            ${sdtKhach ? `<div style="font-size:0.76rem; color:#64748b;">${sdtKhach}</div>` : ''}
+                        </td>
+                        <td style="white-space:nowrap;">
+                            <strong>${tenSan}</strong>
+                            <div style="font-size:0.78rem; color:var(--primary); font-weight:600;">${gioDa}</div>
+                        </td>
+                        <td style="text-align:center; white-space:nowrap;">${stBadge}</td>
+                        <td style="text-align:right; font-weight:700; color:#0f172a; white-space:nowrap;">${thucThu.toLocaleString('vi-VN')}đ</td>
+                    </tr>
+                `;
+            }).join('')
+            : `<tr><td colspan="7" style="text-align:center; padding:28px; color:#64748b;">Không có đặt sân nào được bạn chốt trong khung giờ ca làm việc này.</td></tr>`;
+
+        const bodyEl = document.getElementById('staff-shift-report-body');
+        if (bodyEl) {
+            bodyEl.innerHTML = `
+                <!-- Thông tin chung ca làm việc -->
+                <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 18px; font-size: 0.88rem;">
+                    <div><span style="color:#64748b;">Nhân viên:</span> <strong>${currentUser.HoTen || 'N/A'}</strong> (${currentUser.MaNguoiDung || currentUser.ID})</div>
+                    <div><span style="color:#64748b;">Cơ sở:</span> <strong>${currentStaffShiftReportState.clusterName}</strong></div>
+                    <div><span style="color:#64748b;">Điểm danh:</span> <strong style="color:${shiftItem.TrangThaiDiemDanh === 'DaLam' ? '#047857' : '#dc2626'};">${diemDanhText}</strong></div>
+                    <div><span style="color:#64748b;">Thưởng / Phạt:</span> <strong style="color:#047857;">+${tienThuong.toLocaleString('vi-VN')}đ</strong> / <strong style="color:#dc2626;">-${tienPhat.toLocaleString('vi-VN')}đ</strong></div>
+                    ${shiftItem.LyDoDieuChinh ? `<div style="grid-column:1/-1;"><span style="color:#64748b;">Ghi chú quản lý:</span> <em style="color:#dc2626;">${shiftItem.LyDoDieuChinh}</em></div>` : ''}
+                </div>
+
+                <!-- 4 Thẻ chỉ số năng suất -->
+                <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 18px;">
+                    <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:10px; padding:10px 12px;">
+                        <div style="font-size:0.74rem; color:#166534; font-weight:700;">TỔNG VÉ ĐÃ CHỐT</div>
+                        <div style="font-size:1.15rem; font-weight:800; color:#047857; margin-top:2px;">${settledInShift.length} vé</div>
+                        <div style="font-size:0.75rem; color:#475569;">${soHoanThanh} HT / ${soKhongDen} KĐ</div>
+                    </div>
+                    <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; padding:10px 12px;">
+                        <div style="font-size:0.74rem; color:#1e40af; font-weight:700;">SỐ HÓA ĐƠN</div>
+                        <div style="font-size:1.15rem; font-weight:800; color:#1d4ed8; margin-top:2px;">${uniqueInvoices.size} HĐ</div>
+                        <div style="font-size:0.75rem; color:#475569;">Hóa đơn liên quan</div>
+                    </div>
+                    <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:10px; padding:10px 12px;">
+                        <div style="font-size:0.74rem; color:#92400e; font-weight:700;">DOANH THU CHỐT</div>
+                        <div style="font-size:1.08rem; font-weight:800; color:#b45309; margin-top:2px;">${tongDoanhThuChot.toLocaleString('vi-VN')}đ</div>
+                        <div style="font-size:0.75rem; color:#475569;">Thực thu ca trực</div>
+                    </div>
+                    <div style="background:#f5f3ff; border:1px solid #ddd6fe; border-radius:10px; padding:10px 12px;">
+                        <div style="font-size:0.74rem; color:#5b21b6; font-weight:700;">LƯƠNG CA DỰ TÍNH</div>
+                        <div style="font-size:1.08rem; font-weight:800; color:#6d28d9; margin-top:2px;">${thucLinhCa.toLocaleString('vi-VN')}đ</div>
+                        <div style="font-size:0.75rem; color:#475569;">Cơ bản + Thưởng - Phạt</div>
+                    </div>
+                </div>
+
+                <!-- Bảng chi tiết đặt sân đã chốt -->
+                <div style="font-weight: 800; color: #0f172a; font-size: 0.92rem; margin-bottom: 10px;">
+                    <i class="fa-solid fa-list-check" style="color: var(--primary); margin-right: 6px;"></i>Danh sách Đặt sân / Hóa đơn đã chốt trong ca (${settledInShift.length})
+                </div>
+                <div class="table-responsive" style="max-height: 280px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 10px;">
+                    <table class="admin-table" style="margin: 0; font-size: 0.85rem;">
+                        <thead style="position: sticky; top: 0; background: #f8fafc; z-index: 2;">
+                            <tr>
+                                <th style="width: 42px; text-align:center;">STT</th>
+                                <th style="text-align:center;">Mã HĐ</th>
+                                <th style="text-align:center;">Mã Vé</th>
+                                <th>Khách hàng</th>
+                                <th>Sân & Giờ đá</th>
+                                <th style="text-align:center;">Trạng thái</th>
+                                <th style="text-align:right;">Thực thu</th>
+                            </tr>
+                        </thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                </div>
+            `;
+        }
+
+        const btnExport = document.getElementById('btn-export-staff-shift-pdf');
+        if (btnExport) {
+            btnExport.disabled = false;
+            btnExport.style.opacity = '1';
+        }
+    } catch (e) {
+        const bodyEl = document.getElementById('staff-shift-report-body');
+        if (bodyEl) {
+            bodyEl.innerHTML = `<div style="text-align:center; padding:30px; color:#dc2626;">Lỗi kết nối máy chủ khi tải báo cáo ca làm việc!</div>`;
+        }
+    }
+};
+
+window.closeStaffShiftReportModal = function() {
+    const modal = document.getElementById('staff-shift-report-modal');
+    if (modal) modal.style.display = 'none';
+};
+
+window.exportStaffShiftReportPDF = function() {
+    const st = currentStaffShiftReportState;
+    if (!st) return;
+
+    const { shiftItem, tenCa, timeStr, roleLabel, dayName, dateFmt, diemDanhText, currentUser, clusterName, settledInShift, stats } = st;
+    const exportedAt = new Date().toLocaleString('vi-VN');
+
+    const rowsHtml = settledInShift.length > 0
+        ? settledInShift.map((b, i) => {
+            const maVe = (b.MaGiaiDau || b.ID_GiaiDau) ? `GD-${b.MaGiaiDau || b.ID_GiaiDau}` : `PT-${b.MaDatSan || b.ID}`;
+            const maHD = b.MaHoaDonDatSan ? `#${b.MaHoaDonDatSan}` : '--';
+            const tenKhach = b.ID_NguoiDung ? (b.nguoi_dung?.HoTen || 'Khách hàng') : (b.TenNguoiDat || 'Khách vãng lai');
+            const sdtKhach = b.ID_NguoiDung ? (b.nguoi_dung?.SoDienThoai || '') : (b.SDTNguoiDat || '');
+            const tenSan = b.san_bong?.TenSan || 'Sân bóng';
+            const gioDa = b.khung_gio ? `${b.khung_gio.GioBatDau.substring(0, 5)} - ${b.khung_gio.GioKetThuc.substring(0, 5)}` : '';
+            const stText = b.TrangThai === 'HoanThanh' ? 'Hoàn thành' : 'Không đến';
+            const thucThu = calcShiftBookingActualRevenue(b);
+
+            return `
+                <tr>
+                    <td style="text-align:center;">${i + 1}</td>
+                    <td style="text-align:center; font-family:monospace; font-weight:700; white-space:nowrap;">${maHD}</td>
+                    <td style="text-align:center; font-family:monospace; font-weight:700; white-space:nowrap;">#${maVe}</td>
+                    <td><strong>${tenKhach}</strong>${sdtKhach ? `<br><span style="font-size:11px; color:#64748b;">${sdtKhach}</span>` : ''}</td>
+                    <td style="white-space:nowrap;"><strong>${tenSan}</strong> (${gioDa})</td>
+                    <td style="text-align:center; white-space:nowrap;">${stText}</td>
+                    <td style="text-align:right; white-space:nowrap;">${Number(b.TongTien || 0).toLocaleString('vi-VN')}đ</td>
+                    <td style="text-align:right; white-space:nowrap;">${Number(b.TienCoc || 0).toLocaleString('vi-VN')}đ</td>
+                    <td style="text-align:right; font-weight:700; color:#0b5d3b; white-space:nowrap;">${thucThu.toLocaleString('vi-VN')}đ</td>
+                </tr>
+            `;
+        }).join('')
+        : `<tr><td colspan="9" style="text-align:center; color:#64748b; padding:16px;">Không phát sinh vé đặt sân nào được chốt trong ca làm việc này.</td></tr>`;
+
+    const printWin = window.open('', '_blank', 'width=1020,height=780');
+    if (!printWin) return showSystemModal('Cảnh báo', 'Vui lòng cho phép mở cửa sổ Pop-up để xuất PDF!', 'error');
+
+    printWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="vi">
+        <head>
+            <meta charset="UTF-8">
+            <title>Báo cáo Năng suất Ca ${tenCa} (${dateFmt}) - ${currentUser.HoTen || ''}</title>
+            <style>
+                @page { size: A4 landscape; margin: 12mm; }
+                body { font-family: Arial, sans-serif; color: #0f172a; margin: 18px; font-size: 12px; line-height: 1.45; }
+                .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #0b5d3b; padding-bottom: 10px; margin-bottom: 14px; }
+                .brand { font-size: 15px; font-weight: 800; color: #0b5d3b; text-transform: uppercase; }
+                .title { font-size: 18px; font-weight: 800; text-align: right; text-transform: uppercase; }
+                .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 20px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 14px; margin-bottom: 14px; }
+                .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+                .kpi { border: 1px solid #cbd5e1; border-left: 4px solid #0b5d3b; border-radius: 6px; padding: 9px 12px; background: #fff; }
+                .kpi-lbl { font-size: 10.5px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+                .kpi-val { font-size: 15px; font-weight: 800; margin-top: 3px; }
+                .kpi-sub { font-size: 10.5px; color: #475569; margin-top: 2px; }
+                .sec-title { font-size: 13px; font-weight: 800; color: #0b5d3b; text-transform: uppercase; margin: 14px 0 7px 0; }
+                table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px; }
+                th, td { border: 1px solid #cbd5e1; padding: 6px 7px; vertical-align: middle; }
+                th { background: #f1f5f9; font-weight: 700; color: #0f172a; }
+                .total-row td { background: #ecfdf5; font-weight: 800; color: #065f46; }
+                .sign-row { display: flex; justify-content: flex-end; gap: 70px; margin-top: 26px; padding-right: 20px; text-align: center; page-break-inside: avoid; }
+                .sign-row > div { min-width: 210px; }
+                @media print { body { margin: 0; } }
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <div>
+                    <div class="brand">HỆ THỐNG SÂN BÓNG ĐÁ DN FOOTBALL</div>
+                    <div style="margin-top:3px; color:#334155;">Cơ sở: <strong>${clusterName}</strong></div>
+                </div>
+                <div>
+                    <div class="title">BÁO CÁO NĂNG SUẤT LÀM VIỆC TRONG CA</div>
+                    <div style="text-align:right; margin-top:3px;">Ca trực: <strong style="color:#0b5d3b;">${tenCa} (${timeStr}) — ${dayName}, ${dateFmt}</strong></div>
+                    <div style="text-align:right; color:#64748b; font-size:11px;">Ngày xuất: ${exportedAt}</div>
+                </div>
+            </div>
+
+            <div class="meta">
+                <div><strong>Nhân viên thực hiện:</strong> ${currentUser.HoTen || 'N/A'} (Mã: #${currentUser.MaNguoiDung || currentUser.ID})</div>
+                <div><strong>Vị trí phân công:</strong> ${roleLabel}</div>
+                <div><strong>Trạng thái điểm danh:</strong> ${diemDanhText}</div>
+                <div><strong>Thưởng / Phạt ca:</strong> +${stats.tienThuong.toLocaleString('vi-VN')}đ / -${stats.tienPhat.toLocaleString('vi-VN')}đ</div>
+                ${shiftItem.LyDoDieuChinh ? `<div style="grid-column:1/-1;"><strong>Ghi chú quản lý:</strong> ${shiftItem.LyDoDieuChinh}</div>` : ''}
+            </div>
+
+            <div class="kpi-grid">
+                <div class="kpi">
+                    <div class="kpi-lbl">Tổng đặt sân đã chốt</div>
+                    <div class="kpi-val" style="color:#0b5d3b;">${stats.tongChot} vé</div>
+                    <div class="kpi-sub">Hoàn thành: ${stats.soHoanThanh} &bull; Không đến: ${stats.soKhongDen}</div>
+                </div>
+                <div class="kpi" style="border-left-color:#2563eb;">
+                    <div class="kpi-lbl">Hóa đơn liên quan</div>
+                    <div class="kpi-val" style="color:#1d4ed8;">${stats.soHoaDon} hóa đơn</div>
+                    <div class="kpi-sub">Phát sinh trong ca trực</div>
+                </div>
+                <div class="kpi" style="border-left-color:#d97706;">
+                    <div class="kpi-lbl">Tổng doanh thu chốt</div>
+                    <div class="kpi-val" style="color:#b45309;">${stats.tongDoanhThuChot.toLocaleString('vi-VN')}đ</div>
+                    <div class="kpi-sub">Đã gồm VAT (8%) / giữ cọc</div>
+                </div>
+                <div class="kpi" style="border-left-color:#7c3aed; background:#faf5ff;">
+                    <div class="kpi-lbl" style="color:#5b21b6;">Lương ca dự tính</div>
+                    <div class="kpi-val" style="color:#6d28d9;">${stats.thucLinhCa.toLocaleString('vi-VN')}đ</div>
+                    <div class="kpi-sub">Lương ca: ${stats.luongCoBan.toLocaleString('vi-VN')}đ</div>
+                </div>
+            </div>
+
+            <div class="sec-title">Chi tiết các đặt sân / hóa đơn đã chốt trong ca (${stats.tongChot} vé)</div>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:34px; text-align:center;">STT</th>
+                        <th style="width:82px; text-align:center;">Mã HĐ</th>
+                        <th style="width:82px; text-align:center;">Mã Vé</th>
+                        <th style="text-align:left;">Khách hàng</th>
+                        <th style="text-align:left;">Sân & Khung giờ</th>
+                        <th style="width:86px; text-align:center;">Trạng thái</th>
+                        <th style="width:92px; text-align:right;">Giá sân</th>
+                        <th style="width:92px; text-align:right;">Đã cọc</th>
+                        <th style="width:98px; text-align:right;">Thực thu</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rowsHtml}
+                    ${settledInShift.length > 0 ? `
+                    <tr class="total-row">
+                        <td colspan="8" style="text-align:right;">TỔNG THỰC THU TRONG CA:</td>
+                        <td style="text-align:right; font-size:12.5px;">${stats.tongDoanhThuChot.toLocaleString('vi-VN')}đ</td>
+                    </tr>` : ''}
+                </tbody>
+            </table>
+
+            <div class="sign-row">
+                <div>
+                    <strong>Nhân viên lập báo cáo</strong><br>
+                    <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                    <div style="margin-top:48px; font-weight:700;">${currentUser.HoTen || ''}</div>
+                </div>
+                <div>
+                    <strong>Xác nhận của Quản lý cơ sở</strong><br>
+                    <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                </div>
+            </div>
+
+            <script>window.onload = function(){ setTimeout(() => window.print(), 350); };<\/script>
+        </body>
+        </html>
+    `);
+    printWin.document.close();
 };
