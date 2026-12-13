@@ -5290,6 +5290,8 @@ let dashboardFilterTo = '';
 let dashboardStaffMonth = '';
 let dashboardStaffCumSan = 'all';
 let dashboardClusterMonth = '';
+let latestStaffPerformanceData = null;
+let latestClusterComparisonData = [];
 
 async function renderTongQuan() {
     const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user'));
@@ -5356,7 +5358,7 @@ async function renderTongQuan() {
 
             // Đổi lọc cụm sân ở Bảng nhân viên -> truyền 'staff'
             selectStaffCumSanHtml = `
-                <select class="form-control" style="width: 200px;" onchange="dashboardStaffCumSan=this.value; updateDashboardStats('staff')">
+                <select id="dashboard-staff-cumsan-select" class="form-control" style="width: 200px;" onchange="dashboardStaffCumSan=this.value; updateDashboardStats('staff')">
                     <option value="all">Tất cả Cụm Sân</option>
                     ${optHtml}
                 </select>`;
@@ -5461,6 +5463,9 @@ async function renderTongQuan() {
                     <select class="form-control" style="width: 165px; height: 38px; border-radius: 8px; font-weight: 600; padding-top: 0; padding-bottom: 0; color: var(--primary); border-color: var(--primary); background: #f0fdf4;" onchange="dashboardStaffMonth=this.value; updateDashboardStats('staff')">
                         ${staffMonthOptions}
                     </select>
+                    <button type="button" class="btn-outline-sm" style="height: 38px; padding: 0 14px; background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" onclick="exportStaffPerformancePDF()">
+                        <i class="fa-solid fa-file-pdf"></i> Xuất thống kê
+                    </button>
                 </div>
             </div>
 
@@ -5493,6 +5498,9 @@ async function renderTongQuan() {
                     <select class="form-control" style="width: 165px; height: 38px; border-radius: 8px; font-weight: 700; padding-top: 0; padding-bottom: 0; color: #1d4ed8; border-color: #93c5fd; background: #eff6ff; cursor: pointer;" onchange="dashboardClusterMonth=this.value; updateDashboardStats('cluster')">
                         ${staffMonthOptions}
                     </select>
+                    <button type="button" class="btn-outline-sm" style="height: 38px; padding: 0 14px; background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" onclick="exportClusterComparisonPDF()">
+                        <i class="fa-solid fa-file-pdf"></i> Xuất thống kê
+                    </button>
                 </div>
             </div>
             <div class="table-responsive" style="overflow-x: auto;">
@@ -5712,6 +5720,7 @@ async function updateDashboardStats(scope = 'all') {
         // =========================================================
         if (scope === 'all' || scope === 'staff') {
             const perf = data.staff_performance;
+            latestStaffPerformanceData = perf || null;
             const thead = document.getElementById('staff-perf-thead');
             const tbody = document.getElementById('staff-perf-tbody');
 
@@ -5783,6 +5792,8 @@ async function updateDashboardStats(scope = 'all') {
             const compTbody = document.getElementById('cluster-comparison-tbody');
             if (compTbody && Array.isArray(data.cluster_comparison)) {
                 const compList = data.cluster_comparison;
+                latestClusterComparisonData = compList || [];
+
                 if (compList.length === 0) {
                     compTbody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:30px; color:#64748b;">Chưa có dữ liệu cụm sân.</td></tr>`;
                 } else {
@@ -13631,4 +13642,558 @@ window.exportRevenueStatsPDF = async function(mode = 'admin') {
     } catch (e) {
         showSystemModal('Lỗi', 'Không thể xuất báo cáo thống kê!', 'error');
     }
+};
+
+// ======================================================
+// XUẤT PDF 3: THỐNG KÊ LƯỢT CHỐT ĐẶT SÂN CỦA NHÂN VIÊN (ADMIN & QUẢN LÝ SÂN)
+// - Xuất đúng theo bộ lọc hiện tại (Cụm sân + Tháng/Năm)
+// - Bao gồm: 4 chỉ số KPI, Bảng tổng hợp theo Nhân viên, Ma trận theo ngày (01 -> 30/31) & Bảng kê chi tiết từng vé đã chốt
+// ======================================================
+window.exportStaffPerformancePDF = async function() {
+    const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
+    const isAdmin = currentUser.VaiTro === 'Admin';
+    const perf = latestStaffPerformanceData;
+
+    if (!perf || !Array.isArray(perf.list)) {
+        return showSystemModal('Chưa có dữ liệu', 'Vui lòng chờ bảng thống kê tải xong rồi thử lại!', 'error');
+    }
+
+    const staffList = perf.list || [];
+    const daysCount = perf.days_in_month || 30;
+    const [mm, yyyy] = String(dashboardStaffMonth || '').split('-');
+    const periodLabel = (mm && yyyy) ? `Tháng ${mm}/${yyyy}` : dashboardStaffMonth;
+    const ymPrefix = (mm && yyyy) ? `${yyyy}-${mm}` : '';
+    const exportedAt = new Date().toLocaleString('vi-VN');
+
+    // Xác định tên phạm vi cơ sở theo đúng bộ lọc hiện tại
+    let clusterScopeName = 'Tất cả Cụm Sân (Toàn hệ thống)';
+    const filterClusterId = isAdmin
+        ? String(dashboardStaffCumSan || 'all')
+        : String(currentUser.MaCumSan || currentUser.ID_CumSan || '');
+
+    if (isAdmin) {
+        const selEl = document.getElementById('dashboard-staff-cumsan-select');
+        if (selEl && dashboardStaffCumSan !== 'all') {
+            clusterScopeName = selEl.options[selEl.selectedIndex]?.text || `Cụm sân #${dashboardStaffCumSan}`;
+        }
+    } else {
+        clusterScopeName = currentUser.cum_san?.TenCumSan
+            || staffList[0]?.ten_cum_san
+            || window.currentClusterNameAdmin
+            || 'Cụm sân của bạn';
+    }
+
+    // Lấy thêm danh sách chi tiết từng vé đặt sân đã chốt bởi Nhân viên trong đúng kỳ & cụm sân đang lọc
+    let detailBookings = [];
+    try {
+        const dsRes = await fetch(`${API_BASE_URL}/admin/dat-san`);
+        const dsJson = await dsRes.json();
+        if (dsJson.success && Array.isArray(dsJson.data)) {
+            detailBookings = dsJson.data.filter(b => {
+                if (b.TrangThai !== 'HoanThanh' && b.TrangThai !== 'KhongDen') return false;
+                if (ymPrefix && String(b.NgayDa || '').substring(0, 7) !== ymPrefix) return false;
+                const nvXuLy = b.nhan_vien_xu_ly || b.nhanVienXuLy;
+                if (!nvXuLy || nvXuLy.VaiTro !== 'NhanVien') return false;
+                if (filterClusterId !== 'all' && filterClusterId !== '') {
+                    const bCumSan = String(b.san_bong?.MaCumSan || b.san_bong?.ID_CumSan || '');
+                    if (bCumSan !== filterClusterId) return false;
+                }
+                return true;
+            }).sort((a, b) => {
+                const cmpDate = String(a.NgayDa || '').localeCompare(String(b.NgayDa || ''));
+                if (cmpDate !== 0) return cmpDate;
+                return (a.khung_gio?.GioBatDau || '').localeCompare(b.khung_gio?.GioBatDau || '');
+            });
+        }
+    } catch (e) {
+        console.error('Lỗi tải chi tiết vé chốt của nhân viên:', e);
+    }
+
+    // Tính tổng hợp KPI
+    const totalStaff = staffList.length;
+    const activeStaff = staffList.filter(nv => Number(nv.tong_chot_thang || 0) > 0).length;
+    const grandTotal = staffList.reduce((s, nv) => s + Number(nv.tong_chot_thang || 0), 0);
+    const grandHT = staffList.reduce((s, nv) => s + Number(nv.tong_hoan_thanh || 0), 0);
+    const grandKD = staffList.reduce((s, nv) => s + Number(nv.tong_khong_den || 0), 0);
+    const htRate = grandTotal > 0 ? ((grandHT / grandTotal) * 100).toFixed(1) : '0.0';
+
+    // Bảng 1: Tổng hợp theo nhân viên (xếp hạng theo tổng lượt chốt giảm dần)
+    const sortedStaff = [...staffList].sort((a, b) => Number(b.tong_chot_thang || 0) - Number(a.tong_chot_thang || 0));
+    const summaryRowsHtml = sortedStaff.length > 0
+        ? sortedStaff.map((nv, idx) => {
+            let activeDays = 0;
+            for (let d = 1; d <= daysCount; d++) {
+                if (nv.ngay && nv.ngay[d] && Number(nv.ngay[d].tong || 0) > 0) activeDays++;
+            }
+            const pct = grandTotal > 0 ? ((Number(nv.tong_chot_thang || 0) / grandTotal) * 100).toFixed(1) : '0.0';
+            return `
+                <tr>
+                    <td style="text-align:center;">${idx + 1}</td>
+                    <td><strong>${nv.ho_ten}</strong></td>
+                    <td>${nv.so_dien_thoai || '--'}</td>
+                    ${isAdmin ? `<td>${nv.ten_cum_san || '--'}</td>` : ''}
+                    <td style="text-align:center;">${activeDays} ngày</td>
+                    <td style="text-align:center; color:#047857; font-weight:700;">${nv.tong_hoan_thanh || 0}</td>
+                    <td style="text-align:center; color:#b45309; font-weight:700;">${nv.tong_khong_den || 0}</td>
+                    <td style="text-align:center; font-weight:800; color:#1d4ed8;">${nv.tong_chot_thang || 0} lượt</td>
+                    <td style="text-align:right;">${pct}%</td>
+                </tr>
+            `;
+        }).join('')
+        : `<tr><td colspan="${isAdmin ? 9 : 8}" style="text-align:center; color:#64748b; padding:14px;">Không có nhân viên nào thuộc phạm vi lọc hiện tại.</td></tr>`;
+
+    // Bảng 2: Ma trận chi tiết theo từng ngày trong tháng (01 -> 30/31)
+    let matrixHeaderDays = '';
+    for (let d = 1; d <= daysCount; d++) {
+        matrixHeaderDays += `<th style="text-align:center; padding:4px 2px; font-size:9.5px; min-width:19px;">${String(d).padStart(2, '0')}</th>`;
+    }
+
+    const matrixRowsHtml = sortedStaff.length > 0
+        ? sortedStaff.map(nv => {
+            let cells = '';
+            for (let d = 1; d <= daysCount; d++) {
+                const cnt = (nv.ngay && nv.ngay[d]) ? Number(nv.ngay[d].tong || 0) : 0;
+                cells += cnt > 0
+                    ? `<td style="text-align:center; padding:4px 2px; background:#ecfdf5; color:#047857; font-weight:800; font-size:10px;">${cnt}</td>`
+                    : `<td style="text-align:center; padding:4px 2px; color:#cbd5e1; font-size:9.5px;">-</td>`;
+            }
+            return `
+                <tr>
+                    <td style="white-space:nowrap; font-weight:700; font-size:10.5px;">${nv.ho_ten}${isAdmin && dashboardStaffCumSan === 'all' ? `<br><span style="font-weight:400; color:#64748b; font-size:9.5px;">${nv.ten_cum_san || ''}</span>` : ''}</td>
+                    <td style="text-align:center; font-weight:800; color:#1d4ed8; background:#eff6ff; font-size:10.5px;">${nv.tong_chot_thang || 0}</td>
+                    ${cells}
+                </tr>
+            `;
+        }).join('')
+        : `<tr><td colspan="${daysCount + 2}" style="text-align:center; color:#64748b; padding:12px;">Không có dữ liệu.</td></tr>`;
+
+    // Bảng 3: Bảng kê chi tiết các vé đã chốt
+    const detailRowsHtml = detailBookings.length > 0
+        ? detailBookings.map((b, i) => {
+            const maVe = (b.MaGiaiDau || b.ID_GiaiDau) ? `GD-${b.MaGiaiDau || b.ID_GiaiDau}` : `PT-${b.MaDatSan || b.ID}`;
+            const maHD = b.MaHoaDonDatSan ? `#${b.MaHoaDonDatSan}` : '--';
+            const tenKhach = b.ID_NguoiDung ? (b.nguoi_dung?.HoTen || 'Khách hàng') : (b.TenNguoiDat || 'Khách vãng lai');
+            const tenSan = b.san_bong?.TenSan || 'Sân bóng';
+            const tenCum = b.san_bong?.cum_san?.TenCumSan || '';
+            const ngayFmt = b.NgayDa ? b.NgayDa.split('-').reverse().join('/') : '--';
+            const gioFmt = b.khung_gio ? `${b.khung_gio.GioBatDau.substring(0, 5)} - ${b.khung_gio.GioKetThuc.substring(0, 5)}` : '';
+            const nvName = (b.nhan_vien_xu_ly || b.nhanVienXuLy)?.HoTen || 'Nhân viên';
+            const stText = b.TrangThai === 'HoanThanh'
+                ? `<span style="color:#047857; font-weight:700; white-space:nowrap;">Hoàn thành</span>`
+                : `<span style="color:#b45309; font-weight:700; white-space:nowrap;">Không đến</span>`;
+
+            return `
+                <tr>
+                    <td style="text-align:center;">${i + 1}</td>
+                    <td style="text-align:center; font-family:monospace; font-weight:700; white-space:nowrap;">#${maVe}</td>
+                    <td style="text-align:center; font-family:monospace; white-space:nowrap;">${maHD}</td>
+                    <td style="text-align:center; white-space:nowrap;">${ngayFmt}<br><strong style="color:#0b5d3b;">${gioFmt}</strong></td>
+                    <td><strong>${tenSan}</strong>${isAdmin && dashboardStaffCumSan === 'all' ? `<br><span style="font-size:10.5px; color:#64748b;">${tenCum}</span>` : ''}</td>
+                    <td>${tenKhach}</td>
+                    <td style="text-align:center; white-space:nowrap;">${stText}</td>
+                    <td style="white-space:nowrap;"><strong>${nvName}</strong></td>
+                </tr>
+            `;
+        }).join('')
+        : `<tr><td colspan="8" style="text-align:center; color:#64748b; padding:14px;">Không có vé đặt sân nào được nhân viên chốt trong kỳ lọc này.</td></tr>`;
+
+    const printWin = window.open('', '_blank', 'width=1120,height=800');
+    if (!printWin) return showSystemModal('Cảnh báo', 'Vui lòng cho phép mở cửa sổ Pop-up để in / lưu PDF!', 'error');
+
+    printWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="vi">
+        <head>
+            <meta charset="UTF-8">
+            <title>Thống kê lượt chốt đặt sân Nhân viên - ${periodLabel}</title>
+            <style>
+                @page { size: A4 landscape; margin: 10mm; }
+                body { font-family: Arial, sans-serif; color: #0f172a; margin: 16px; font-size: 12px; line-height: 1.4; }
+                .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #0b5d3b; padding-bottom: 10px; margin-bottom: 14px; }
+                .brand { font-size: 15px; font-weight: 800; color: #0b5d3b; text-transform: uppercase; }
+                .title { font-size: 17.5px; font-weight: 800; text-align: right; text-transform: uppercase; }
+                .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 20px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 9px 14px; margin-bottom: 14px; }
+                .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+                .kpi { border: 1px solid #cbd5e1; border-left: 4px solid #0b5d3b; border-radius: 6px; padding: 9px 12px; background: #fff; }
+                .kpi-lbl { font-size: 10.5px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+                .kpi-val { font-size: 15.5px; font-weight: 800; margin-top: 3px; }
+                .kpi-sub { font-size: 10.5px; color: #475569; margin-top: 2px; }
+                .sec-title { font-size: 13px; font-weight: 800; color: #0b5d3b; text-transform: uppercase; margin: 16px 0 7px 0; }
+                table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px; }
+                th, td { border: 1px solid #cbd5e1; padding: 6px 7px; vertical-align: middle; }
+                th { background: #f1f5f9; font-weight: 700; color: #0f172a; }
+                .total-row td { background: #ecfdf5; font-weight: 800; color: #065f46; }
+                .sign-row { display: flex; justify-content: flex-end; gap: 70px; margin-top: 26px; padding-right: 20px; text-align: center; page-break-inside: avoid; }
+                .sign-row > div { min-width: 210px; }
+                @media print { body { margin: 0; } }
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <div>
+                    <div class="brand">HỆ THỐNG SÂN BÓNG ĐÁ DN FOOTBALL</div>
+                    <div style="margin-top:3px; color:#334155;">Phạm vi cơ sở: <strong>${clusterScopeName}</strong></div>
+                </div>
+                <div>
+                    <div class="title">BÁO CÁO HIỆU SUẤT CHỐT ĐẶT SÂN CỦA NHÂN VIÊN</div>
+                    <div style="text-align:right; margin-top:3px;">Kỳ thống kê: <strong style="color:#0b5d3b;">${periodLabel}</strong></div>
+                    <div style="text-align:right; color:#64748b; font-size:11px;">Ngày xuất: ${exportedAt}</div>
+                </div>
+            </div>
+
+            <div class="meta">
+                <div><strong>Người xuất báo cáo:</strong> ${currentUser.HoTen || 'Quản lý'} (${isAdmin ? 'Admin hệ thống' : 'Quản lý cụm sân'})</div>
+                <div><strong>Bộ lọc đang áp dụng:</strong> ${clusterScopeName} &bull; ${periodLabel}</div>
+                <div style="grid-column: 1 / -1;"><strong>Quy tắc thống kê:</strong> Chỉ tính các vé đặt sân ở trạng thái <strong>Hoàn thành</strong> hoặc <strong>Không đến</strong> do tài khoản <strong>Nhân viên</strong> trực tiếp xử lý.</div>
+            </div>
+
+            <div class="kpi-grid">
+                <div class="kpi">
+                    <div class="kpi-lbl">Tổng lượt chốt trong tháng</div>
+                    <div class="kpi-val" style="color:#0b5d3b;">${grandTotal} lượt</div>
+                    <div class="kpi-sub">Tỷ lệ hoàn thành: ${htRate}%</div>
+                </div>
+                <div class="kpi" style="border-left-color:#16a34a;">
+                    <div class="kpi-lbl">Vé chốt Hoàn thành</div>
+                    <div class="kpi-val" style="color:#047857;">${grandHT} vé</div>
+                    <div class="kpi-sub">Khách đến sân thi đấu</div>
+                </div>
+                <div class="kpi" style="border-left-color:#d97706;">
+                    <div class="kpi-lbl">Vé chốt Không đến</div>
+                    <div class="kpi-val" style="color:#b45309;">${grandKD} vé</div>
+                    <div class="kpi-sub">Khách vắng mặt / giữ cọc</div>
+                </div>
+                <div class="kpi" style="border-left-color:#2563eb;">
+                    <div class="kpi-lbl">Nhân sự có phát sinh chốt</div>
+                    <div class="kpi-val" style="color:#1d4ed8;">${activeStaff} / ${totalStaff} NV</div>
+                    <div class="kpi-sub">Trong phạm vi cơ sở đang lọc</div>
+                </div>
+            </div>
+
+            <div class="sec-title">1. Bảng tổng hợp hiệu suất theo từng Nhân viên (${totalStaff} nhân viên)</div>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:36px; text-align:center;">STT</th>
+                        <th style="text-align:left;">Họ và tên Nhân viên</th>
+                        <th style="width:100px; text-align:left;">Số điện thoại</th>
+                        ${isAdmin ? `<th style="text-align:left;">Cơ sở trực thuộc</th>` : ''}
+                        <th style="width:85px; text-align:center;">Ngày hoạt động</th>
+                        <th style="width:82px; text-align:center;">Hoàn thành</th>
+                        <th style="width:82px; text-align:center;">Không đến</th>
+                        <th style="width:95px; text-align:center;">Tổng chốt</th>
+                        <th style="width:75px; text-align:right;">Tỷ trọng</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${summaryRowsHtml}
+                    <tr class="total-row">
+                        <td colspan="${isAdmin ? 5 : 4}" style="text-align:right;">TỔNG CỘNG:</td>
+                        <td style="text-align:center;">${grandHT}</td>
+                        <td style="text-align:center;">${grandKD}</td>
+                        <td style="text-align:center;">${grandTotal} lượt</td>
+                        <td style="text-align:right;">100%</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <div class="sec-title">2. Ma trận lượt chốt chi tiết theo từng ngày trong ${periodLabel}</div>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="text-align:left; min-width:130px;">Nhân viên</th>
+                        <th style="text-align:center; width:40px;">Tổng</th>
+                        ${matrixHeaderDays}
+                    </tr>
+                </thead>
+                <tbody>${matrixRowsHtml}</tbody>
+            </table>
+
+            <div class="sec-title">3. Bảng kê chi tiết các vé đặt sân đã chốt (${detailBookings.length} vé)</div>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:34px; text-align:center;">STT</th>
+                        <th style="width:76px; text-align:center;">Mã Vé</th>
+                        <th style="width:76px; text-align:center;">Mã HĐ</th>
+                        <th style="width:110px; text-align:center;">Ngày & Giờ đá</th>
+                        <th style="text-align:left;">Sân bóng</th>
+                        <th style="text-align:left;">Khách hàng</th>
+                        <th style="width:84px; text-align:center;">Trạng thái</th>
+                        <th style="text-align:left;">Nhân viên chốt</th>
+                    </tr>
+                </thead>
+                <tbody>${detailRowsHtml}</tbody>
+            </table>
+
+            <div class="sign-row">
+                ${isAdmin ? `
+                    <div>
+                        <strong>Xác nhận Quản lý cơ sở</strong><br>
+                        <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                    </div>
+                    <div>
+                        <strong>Admin hệ thống (Người xuất)</strong><br>
+                        <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                        <div style="margin-top:48px; font-weight:700;">${currentUser.HoTen || ''}</div>
+                    </div>
+                ` : `
+                    <div>
+                        <strong>Quản lý cơ sở (Người lập)</strong><br>
+                        <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                        <div style="margin-top:48px; font-weight:700;">${currentUser.HoTen || ''}</div>
+                    </div>
+                    <div>
+                        <strong>Xác nhận của Admin</strong><br>
+                        <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                    </div>
+                `}
+            </div>
+
+            <script>window.onload = function(){ setTimeout(() => window.print(), 350); };<\/script>
+        </body>
+        </html>
+    `);
+    printWin.document.close();
+};
+
+// ======================================================
+// XUẤT PDF 4: BẢNG SO SÁNH HIỆU SUẤT HOẠT ĐỘNG GIỮA CÁC CỤM SÂN (RIÊNG ADMIN)
+// - Xuất đúng theo Kỳ đối soát hiện tại (dashboardClusterMonth)
+// - Bao gồm: 4 chỉ số KPI toàn hệ thống, Bảng xếp hạng chi tiết & Bảng phân tích hiệu suất bình quân trên mỗi sân con
+// ======================================================
+window.exportClusterComparisonPDF = function() {
+    const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
+    if (currentUser.VaiTro !== 'Admin') {
+        return showSystemModal('Không có quyền', 'Chức năng này chỉ dành riêng cho Admin hệ thống!', 'error');
+    }
+
+    const compList = latestClusterComparisonData || [];
+    if (compList.length === 0) {
+        return showSystemModal('Không có dữ liệu', 'Chưa có dữ liệu so sánh cụm sân cho kỳ đối soát hiện tại!', 'error');
+    }
+
+    const [mm, yyyy] = String(dashboardClusterMonth || '').split('-');
+    const periodLabel = (mm && yyyy) ? `Tháng ${mm}/${yyyy}` : dashboardClusterMonth;
+    const exportedAt = new Date().toLocaleString('vi-VN');
+
+    const totalClusters = compList.length;
+    const activeClusters = compList.filter(c => c.trang_thai !== 'BaoTri').length;
+    const totalPitches = compList.reduce((s, c) => s + Number(c.so_san_con || 0), 0);
+    const totalHT = compList.reduce((s, c) => s + Number(c.so_hoan_thanh || 0), 0);
+    const totalDaCoc = compList.reduce((s, c) => s + Number(c.so_da_coc || 0), 0);
+    const totalKD = compList.reduce((s, c) => s + Number(c.so_khong_den || 0), 0);
+    const totalHuy = compList.reduce((s, c) => s + Number(c.so_da_huy || 0), 0);
+    const totalRevenue = compList.reduce((s, c) => s + Number(c.doanh_thu_thang || 0), 0);
+
+    const totalChot = totalHT + totalKD;
+    const avgBungRate = totalChot > 0 ? ((totalKD / totalChot) * 100).toFixed(1) : '0.0';
+
+    const ratedClusters = compList.filter(c => Number(c.so_danh_gia || 0) > 0);
+    const totalReviews = ratedClusters.reduce((s, c) => s + Number(c.so_danh_gia || 0), 0);
+    const weightedAvgStar = totalReviews > 0
+        ? (ratedClusters.reduce((s, c) => s + (Number(c.diem_danh_gia || 0) * Number(c.so_danh_gia || 0)), 0) / totalReviews).toFixed(1)
+        : '0.0';
+
+    // Bảng 1: Bảng xếp hạng & so sánh chi tiết
+    const rankingRowsHtml = compList.map((cs, idx) => {
+        const dt = Number(cs.doanh_thu_thang || 0);
+        const sharePct = totalRevenue > 0 ? ((dt / totalRevenue) * 100).toFixed(1) : '0.0';
+        const stHtml = cs.trang_thai === 'BaoTri'
+            ? `<span style="color:#b45309; font-weight:700; white-space:nowrap;">Bảo trì</span>`
+            : `<span style="color:#047857; font-weight:700; white-space:nowrap;">Hoạt động</span>`;
+        const bungColor = Number(cs.ty_le_bung || 0) >= 25 ? '#dc2626' : (Number(cs.ty_le_bung || 0) > 0 ? '#b45309' : '#047857');
+
+        return `
+            <tr>
+                <td style="text-align:center; font-weight:800; color:${idx === 0 ? '#d97706' : '#334155'};">#${idx + 1}</td>
+                <td>
+                    <strong>${cs.ten_cum_san}</strong> <span style="font-family:monospace; font-size:10.5px; color:#64748b;">(#${cs.ma_cum_san})</span><br>
+                    <span style="font-size:10.5px; color:#64748b;">${cs.dia_chi || ''}</span>
+                </td>
+                <td style="text-align:center; white-space:nowrap;">${stHtml}</td>
+                <td style="text-align:center; font-weight:700;">${cs.so_san_con || 0}</td>
+                <td style="text-align:center; font-weight:700; color:#047857;">${cs.so_hoan_thanh || 0}</td>
+                <td style="text-align:center; color:#b45309;">${cs.so_da_coc || 0}</td>
+                <td style="text-align:center; color:#475569;">${cs.so_khong_den || 0}</td>
+                <td style="text-align:center; color:#dc2626;">${cs.so_da_huy || 0}</td>
+                <td style="text-align:center; font-weight:700; color:${bungColor};">${cs.ty_le_bung || 0}%</td>
+                <td style="text-align:center; white-space:nowrap;">${Number(cs.diem_danh_gia || 0).toFixed(1)} (${cs.so_danh_gia || 0})</td>
+                <td style="text-align:right; font-weight:800; color:#0b5d3b; white-space:nowrap;">${dt.toLocaleString('vi-VN')}đ</td>
+                <td style="text-align:right; font-weight:700;">${sharePct}%</td>
+            </tr>
+        `;
+    }).join('');
+
+    // Bảng 2: Phân tích hiệu suất khai thác bình quân trên mỗi sân con
+    const efficiencyRowsHtml = compList.map((cs, idx) => {
+        const soSan = Number(cs.so_san_con || 0);
+        const dt = Number(cs.doanh_thu_thang || 0);
+        const ht = Number(cs.so_hoan_thanh || 0);
+        const kd = Number(cs.so_khong_den || 0);
+        const dtPerPitch = soSan > 0 ? Math.round(dt / soSan) : 0;
+        const matchPerPitch = soSan > 0 ? (ht / soSan).toFixed(1) : '0.0';
+        const tyLeHT = (ht + kd) > 0 ? ((ht / (ht + kd)) * 100).toFixed(1) + '%' : '--';
+
+        let ghiChu = 'Hoạt động ổn định';
+        if (cs.trang_thai === 'BaoTri') ghiChu = 'Đang tạm bảo trì';
+        else if (idx === 0 && dt > 0) ghiChu = 'Dẫn đầu doanh thu toàn hệ thống';
+        else if (Number(cs.ty_le_bung || 0) >= 25) ghiChu = 'Cần lưu ý tỷ lệ bùng sân cao';
+        else if (soSan === 0) ghiChu = 'Chưa cấu hình sân con';
+        else if (dt === 0) ghiChu = 'Chưa phát sinh doanh thu trong kỳ';
+
+        return `
+            <tr>
+                <td style="text-align:center;">#${idx + 1}</td>
+                <td><strong>${cs.ten_cum_san}</strong></td>
+                <td style="text-align:center;">${soSan} sân</td>
+                <td style="text-align:right; font-weight:700; color:#0b5d3b; white-space:nowrap;">${dtPerPitch.toLocaleString('vi-VN')}đ / sân</td>
+                <td style="text-align:center; font-weight:700;">${matchPerPitch} trận / sân</td>
+                <td style="text-align:center;">${tyLeHT}</td>
+                <td style="color:#475569;">${ghiChu}</td>
+            </tr>
+        `;
+    }).join('');
+
+    const printWin = window.open('', '_blank', 'width=1120,height=800');
+    if (!printWin) return showSystemModal('Cảnh báo', 'Vui lòng cho phép mở cửa sổ Pop-up để in / lưu PDF!', 'error');
+
+    printWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="vi">
+        <head>
+            <meta charset="UTF-8">
+            <title>Báo cáo So sánh Hiệu suất Cụm sân - ${periodLabel}</title>
+            <style>
+                @page { size: A4 landscape; margin: 10mm; }
+                body { font-family: Arial, sans-serif; color: #0f172a; margin: 16px; font-size: 12px; line-height: 1.4; }
+                .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #1d4ed8; padding-bottom: 10px; margin-bottom: 14px; }
+                .brand { font-size: 15px; font-weight: 800; color: #0b5d3b; text-transform: uppercase; }
+                .title { font-size: 17.5px; font-weight: 800; text-align: right; text-transform: uppercase; color: #1e3a8a; }
+                .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 20px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 9px 14px; margin-bottom: 14px; }
+                .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+                .kpi { border: 1px solid #cbd5e1; border-left: 4px solid #1d4ed8; border-radius: 6px; padding: 9px 12px; background: #fff; }
+                .kpi-lbl { font-size: 10.5px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+                .kpi-val { font-size: 15.5px; font-weight: 800; margin-top: 3px; }
+                .kpi-sub { font-size: 10.5px; color: #475569; margin-top: 2px; }
+                .sec-title { font-size: 13px; font-weight: 800; color: #1d4ed8; text-transform: uppercase; margin: 16px 0 7px 0; }
+                table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px; }
+                th, td { border: 1px solid #cbd5e1; padding: 6px 7px; vertical-align: middle; }
+                th { background: #f1f5f9; font-weight: 700; color: #0f172a; }
+                .total-row td { background: #eff6ff; font-weight: 800; color: #1e3a8a; }
+                .sign-row { display: flex; justify-content: flex-end; gap: 70px; margin-top: 26px; padding-right: 20px; text-align: center; page-break-inside: avoid; }
+                .sign-row > div { min-width: 210px; }
+                @media print { body { margin: 0; } }
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <div>
+                    <div class="brand">HỆ THỐNG SÂN BÓNG ĐÁ DN FOOTBALL</div>
+                    <div style="margin-top:3px; color:#334155;">Phạm vi báo cáo: <strong>Toàn hệ thống (${totalClusters} cụm sân)</strong></div>
+                </div>
+                <div>
+                    <div class="title">BÁO CÁO SO SÁNH HIỆU SUẤT CÁC CỤM SÂN</div>
+                    <div style="text-align:right; margin-top:3px;">Kỳ đối soát: <strong style="color:#1d4ed8;">${periodLabel}</strong></div>
+                    <div style="text-align:right; color:#64748b; font-size:11px;">Ngày xuất: ${exportedAt}</div>
+                </div>
+            </div>
+
+            <div class="meta">
+                <div><strong>Người xuất báo cáo:</strong> ${currentUser.HoTen || 'Admin'} (Admin hệ thống)</div>
+                <div><strong>Cơ sở hoạt động:</strong> ${activeClusters}/${totalClusters} cụm sân (${totalPitches} sân con)</div>
+                <div style="grid-column: 1 / -1;"><strong>Tiêu chí xếp hạng:</strong> Ưu tiên Doanh thu thực thu tháng &rarr; Số trận hoàn thành &rarr; Điểm đánh giá trung bình &rarr; Số sân con.</div>
+            </div>
+
+            <div class="kpi-grid">
+                <div class="kpi" style="border-left-color:#16a34a; background:#f0fdf4;">
+                    <div class="kpi-lbl" style="color:#166534;">Tổng doanh thu thực thu</div>
+                    <div class="kpi-val" style="color:#047857;">${totalRevenue.toLocaleString('vi-VN')}đ</div>
+                    <div class="kpi-sub">Toàn hệ thống trong ${periodLabel}</div>
+                </div>
+                <div class="kpi">
+                    <div class="kpi-lbl">Tổng trận Hoàn thành</div>
+                    <div class="kpi-val" style="color:#1d4ed8;">${totalHT} trận</div>
+                    <div class="kpi-sub">Đang cọc: ${totalDaCoc} &bull; Đã hủy: ${totalHuy}</div>
+                </div>
+                <div class="kpi" style="border-left-color:#d97706;">
+                    <div class="kpi-lbl">Tỷ lệ bùng sân toàn hệ thống</div>
+                    <div class="kpi-val" style="color:#b45309;">${avgBungRate}%</div>
+                    <div class="kpi-sub">${totalKD} trận không đến / ${totalChot} trận chốt</div>
+                </div>
+                <div class="kpi" style="border-left-color:#7c3aed;">
+                    <div class="kpi-lbl">Đánh giá trung bình</div>
+                    <div class="kpi-val" style="color:#6d28d9;">${weightedAvgStar} / 5.0 sao</div>
+                    <div class="kpi-sub">Tổng cộng ${totalReviews} lượt đánh giá</div>
+                </div>
+            </div>
+
+            <div class="sec-title">1. Bảng xếp hạng & So sánh Hiệu suất chi tiết theo Cụm sân (${periodLabel})</div>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:42px; text-align:center;">Hạng</th>
+                        <th style="text-align:left;">Cụm Sân & Địa chỉ</th>
+                        <th style="width:74px; text-align:center;">Trạng thái</th>
+                        <th style="width:54px; text-align:center;">Sân con</th>
+                        <th style="width:68px; text-align:center;">Hoàn thành</th>
+                        <th style="width:62px; text-align:center;">Đang cọc</th>
+                        <th style="width:64px; text-align:center;">Không đến</th>
+                        <th style="width:54px; text-align:center;">Đã hủy</th>
+                        <th style="width:66px; text-align:center;">Tỷ lệ bùng</th>
+                        <th style="width:78px; text-align:center;">Đánh giá</th>
+                        <th style="width:105px; text-align:right;">Doanh thu tháng</th>
+                        <th style="width:62px; text-align:right;">Tỷ trọng</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rankingRowsHtml}
+                    <tr class="total-row">
+                        <td colspan="3" style="text-align:right;">TỔNG CỘNG TOÀN HỆ THỐNG:</td>
+                        <td style="text-align:center;">${totalPitches}</td>
+                        <td style="text-align:center;">${totalHT}</td>
+                        <td style="text-align:center;">${totalDaCoc}</td>
+                        <td style="text-align:center;">${totalKD}</td>
+                        <td style="text-align:center;">${totalHuy}</td>
+                        <td style="text-align:center;">${avgBungRate}%</td>
+                        <td style="text-align:center;">${weightedAvgStar} (${totalReviews})</td>
+                        <td style="text-align:right;">${totalRevenue.toLocaleString('vi-VN')}đ</td>
+                        <td style="text-align:right;">100%</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <div class="sec-title">2. Phân tích hiệu suất khai thác bình quân trên mỗi Sân con</div>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:48px; text-align:center;">Hạng</th>
+                        <th style="text-align:left;">Cụm Sân</th>
+                        <th style="width:82px; text-align:center;">Quy mô</th>
+                        <th style="width:140px; text-align:right;">Doanh thu TB / Sân con</th>
+                        <th style="width:125px; text-align:center;">Số trận TB / Sân con</th>
+                        <th style="width:100px; text-align:center;">Tỷ lệ hoàn thành</th>
+                        <th style="text-align:left;">Nhận xét nhanh</th>
+                    </tr>
+                </thead>
+                <tbody>${efficiencyRowsHtml}</tbody>
+            </table>
+
+            <div class="sign-row">
+                <div>
+                    <strong>Xác nhận Kế toán / Ban Giám Đốc</strong><br>
+                    <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                </div>
+                <div>
+                    <strong>Admin hệ thống (Người lập)</strong><br>
+                    <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                    <div style="margin-top:48px; font-weight:700;">${currentUser.HoTen || ''}</div>
+                </div>
+            </div>
+
+            <script>window.onload = function(){ setTimeout(() => window.print(), 350); };<\/script>
+        </body>
+        </html>
+    `);
+    printWin.document.close();
 };
