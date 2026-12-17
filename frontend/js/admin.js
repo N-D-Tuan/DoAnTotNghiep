@@ -1992,8 +1992,6 @@ async function renderQuanLyGiaiDau() {
                 </div>
             </div>
         </div>
-        
-        <div id="giaidau-alert" class="modal-alert" style="display: none; margin-bottom: 16px;"></div>
 
         <!-- KHỐI BỘ LỌC & TÌM KIẾM ĐỘC LẬP NẰM NGOÀI BẢNG -->
         <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px 20px; margin-bottom: 18px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
@@ -2080,13 +2078,9 @@ async function renderQuanLyGiaiDau() {
 
 function handleGDDate(val) { currentGDDate = val; currentGDPage = 1; applyGDFiltersAndRender(); }
 
-function showGDAlert(message, isSuccess) {
-    const alertBox = document.getElementById('giaidau-alert');
-    if (!alertBox) return;
-    alertBox.textContent = message;
-    alertBox.className = 'modal-alert ' + (isSuccess ? 'success' : 'error');
-    alertBox.style.display = 'block';
-    setTimeout(() => { alertBox.style.display = 'none'; }, 3000);
+function showGDAlert(message, isSuccess, title = null) {
+    const modalTitle = title || (isSuccess ? 'Thành công!' : 'Thông báo lỗi');
+    showSystemModal(modalTitle, message, isSuccess ? 'success' : 'error');
 }
 
 async function loadDanhSachGiaiDauAdmin() {
@@ -2334,8 +2328,9 @@ function closeGDConfirmModal() {
 async function executeCapNhatTrangThai() {
     if (!pendingActionId || !pendingActionStatus) return;
 
+    const actionStatus = pendingActionStatus;
     let lyDoHuy = null;
-    if (pendingActionStatus === 'TuChoi') {
+    if (actionStatus === 'TuChoi') {
         lyDoHuy = document.getElementById('gd-reject-reason').value.trim();
         if (!lyDoHuy) {
             document.getElementById('gd-reason-error').style.display = 'block';
@@ -2343,7 +2338,7 @@ async function executeCapNhatTrangThai() {
             return;
         }
     }
-    
+
     const btn = document.getElementById('gd-confirm-btn');
     btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
     btn.disabled = true;
@@ -2352,22 +2347,28 @@ async function executeCapNhatTrangThai() {
         const response = await fetch(`${API_BASE_URL}/admin/giai-dau/${pendingActionId}/xu-ly`, {
             method: 'PUT',
             headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
-            body: JSON.stringify({ trang_thai: pendingActionStatus, ly_do_huy: lyDoHuy })
+            body: JSON.stringify({ trang_thai: actionStatus, ly_do_huy: lyDoHuy })
         });
 
         const data = await response.json();
 
+        closeGDConfirmModal();
+
         if (response.ok && data.success) {
-            showGDAlert('Xử lý yêu cầu thành công!', true);
-            closeGDConfirmModal();
-            loadDanhSachGiaiDauAdmin(); // Reset lại toàn bộ data mới từ Server
+            const isApprove = (actionStatus === 'DaDuyet');
+            const title = isApprove ? 'Đã duyệt giải đấu!' : 'Đã từ chối giải đấu!';
+            const msg = data.message || (isApprove
+                ? 'Yêu cầu tổ chức giải đấu đã được duyệt. Khách hàng đã nhận thông báo để tiến hành đặt lịch sân.'
+                : 'Đã từ chối yêu cầu tổ chức giải đấu và gửi lý do đến khách hàng.');
+
+            showSystemModal(title, msg, 'success');
+            loadDanhSachGiaiDauAdmin(); // Cập nhật lại bảng từ Server
         } else {
-            showGDAlert(data.message || 'Có lỗi xảy ra!', false);
-            closeGDConfirmModal();
+            showSystemModal('Không thể xử lý', data.message || 'Có lỗi xảy ra khi xử lý yêu cầu!', 'error');
         }
     } catch (error) {
-        showGDAlert('Lỗi kết nối máy chủ!', false);
         closeGDConfirmModal();
+        showSystemModal('Lỗi kết nối', 'Mất kết nối đến máy chủ. Vui lòng thử lại!', 'error');
     } finally {
         btn.innerHTML = 'Đồng ý';
         btn.disabled = false;
@@ -4070,8 +4071,6 @@ async function renderQuanLyHuySan() {
                 </div>
             </div>
         </div>
-        
-        <div id="huysan-alert" class="modal-alert" style="display: none; margin-bottom: 16px;"></div>
 
         <!-- KHỐI BỘ LỌC & TÌM KIẾM ĐỘC LẬP NẰM NGOÀI BẢNG -->
         <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 16px 20px; margin-bottom: 18px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03); display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
@@ -4130,13 +4129,9 @@ async function renderQuanLyHuySan() {
     loadDanhSachHuySanAdmin();
 }
 
-function showUCAlert(message, isSuccess) {
-    const alertBox = document.getElementById('huysan-alert');
-    if (!alertBox) return;
-    alertBox.textContent = message; 
-    alertBox.className = 'modal-alert ' + (isSuccess ? 'success' : 'error');
-    alertBox.style.display = 'block'; 
-    setTimeout(() => alertBox.style.display = 'none', 3000);
+function showUCAlert(message, isSuccess, title = null) {
+    const modalTitle = title || (isSuccess ? 'Thành công!' : 'Thông báo lỗi');
+    showSystemModal(modalTitle, message, isSuccess ? 'success' : 'error');
 }
 
 function handleUCSearch(val) { currentUCSearch = val.toLowerCase().trim(); currentUCPage = 1; applyUCFiltersAndRender(); }
@@ -4351,8 +4346,9 @@ function closeUCConfirmModal() {
 async function executeCapNhatTrangThaiUC() {
     if (!pendingUCId || !pendingUCStatus) return;
 
+    const actionStatus = pendingUCStatus;
     let lyDoHuy = null;
-    if (pendingUCStatus === 'TuChoi') {
+    if (actionStatus === 'TuChoi') {
         lyDoHuy = document.getElementById('uc-reject-reason').value.trim();
         if (!lyDoHuy) {
             document.getElementById('uc-reason-error').style.display = 'block';
@@ -4362,30 +4358,37 @@ async function executeCapNhatTrangThaiUC() {
     }
 
     const btn = document.getElementById('uc-confirm-btn');
-    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...'; 
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang xử lý...';
     btn.disabled = true;
 
     try {
         const response = await fetch(`${API_BASE_URL}/admin/yeu-cau-huy-gap/${pendingUCId}/xu-ly`, {
-            method: 'PUT', headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
-            body: JSON.stringify({ trang_thai: pendingUCStatus, ly_do_huy: lyDoHuy })
+            method: 'PUT',
+            headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ trang_thai: actionStatus, ly_do_huy: lyDoHuy })
         });
         const data = await response.json();
-        
+
+        closeUCConfirmModal();
+
         if (response.ok && data.success) {
-            showUCAlert('Xử lý thành công!', true);
-            closeUCConfirmModal(); 
+            const isApprove = (actionStatus === 'DaDuyet');
+            const title = isApprove ? 'Đã duyệt yêu cầu hủy sân!' : 'Đã từ chối yêu cầu!';
+            const msg = data.message || (isApprove
+                ? 'Yêu cầu hủy sân đã được duyệt và tiền cọc đã tự động hoàn lại ví khách hàng.'
+                : 'Đã từ chối yêu cầu hủy sân. Lịch đặt của khách hàng được giữ nguyên.');
+
+            showSystemModal(title, msg, 'success');
             loadDanhSachHuySanAdmin(); // Tự động làm mới bảng sau khi duyệt
-        } else { 
-            showUCAlert(data.message, false); 
-            closeUCConfirmModal(); 
+        } else {
+            showSystemModal('Không thể xử lý', data.message || 'Có lỗi xảy ra khi xử lý yêu cầu!', 'error');
         }
-    } catch (e) { 
-        showUCAlert('Lỗi mạng!', false); 
-        closeUCConfirmModal(); 
-    } finally { 
-        btn.innerHTML = 'Đồng ý'; 
-        btn.disabled = false; 
+    } catch (e) {
+        closeUCConfirmModal();
+        showSystemModal('Lỗi kết nối', 'Mất kết nối đến máy chủ. Vui lòng thử lại!', 'error');
+    } finally {
+        btn.innerHTML = 'Đồng ý';
+        btn.disabled = false;
     }
 }
 
