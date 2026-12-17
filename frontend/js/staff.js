@@ -7003,7 +7003,7 @@ window.exportStaffShiftReportPDF = function() {
         <html lang="vi">
         <head>
             <meta charset="UTF-8">
-            <title>Báo cáo Năng suất Ca ${tenCa} (${dateFmt}) - ${currentUser.HoTen || ''}</title>
+            <title>Báo cáo Năng suất ${tenCa} (${dateFmt}) - ${currentUser.HoTen || ''}</title>
             <style>
                 @page { size: A4 landscape; margin: 12mm; }
                 body { font-family: Arial, sans-serif; color: #0f172a; margin: 18px; font-size: 12px; line-height: 1.45; }

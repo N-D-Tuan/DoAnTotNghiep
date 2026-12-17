@@ -12,6 +12,79 @@ use App\Models\ThongBao;
 
 class KhachHangController extends Controller
 {
+    private function tinhThongKeDatSan($dsDatSan): array
+    {
+        $tongSoTran    = $dsDatSan->count();
+        $tongHoanThanh = $dsDatSan->where('TrangThai', 'HoanThanh')->count();
+        $tongBungSan   = $dsDatSan->where('TrangThai', 'KhongDen')->count();
+        $tongDaCoc     = $dsDatSan->where('TrangThai', 'DaCoc')->count();
+        $tongDaHuy     = $dsDatSan->where('TrangThai', 'DaHuy')->count();
+        $tongDaChot    = $tongHoanThanh + $tongBungSan;
+        $tyLeBung      = $tongDaChot > 0 ? round(($tongBungSan / $tongDaChot) * 100) : 0;
+
+        $chiTieuHoanThanh = 0;
+        $chiTieuKhongDen  = 0;
+        $tienDangCoc      = 0;
+
+        // Gom theo hóa đơn để phân bổ chính xác chiết khấu khuyến mãi (nếu có)
+        $nhomHoaDon = $dsDatSan->groupBy(function ($item) {
+            return $item->MaHoaDonDatSan ?: ('LE_' . $item->MaDatSan);
+        });
+
+        foreach ($nhomHoaDon as $items) {
+            $first = $items->first();
+            $hd    = $first->hoaDonDatSan ?? null;
+            $km    = ($hd && $hd->MaKhuyenMai) ? ($hd->khuyenMai ?? null) : null;
+
+            $tongGocActive = $items->whereIn('TrangThai', ['DaCoc', 'HoanThanh'])->sum(function ($d) {
+                return (float) ($d->TongTien ?? 0);
+            });
+
+            $tongGiamHD = 0;
+            if ($km && $tongGocActive >= (float) ($km->GiaTriHoaDonToiThieu ?? 0)) {
+                if ($km->LoaiKhuyenMai === 'PhanTram') {
+                    $tongGiamHD = round($tongGocActive * ((float) ($km->GiaTri ?? 0) / 100));
+                    if ((float) ($km->GiaTriToiDa ?? 0) > 0 && $tongGiamHD > (float) $km->GiaTriToiDa) {
+                        $tongGiamHD = (float) $km->GiaTriToiDa;
+                    }
+                } else {
+                    $tongGiamHD = (float) ($km->GiaTri ?? 0);
+                }
+                $tongGiamHD = min($tongGocActive, $tongGiamHD);
+            }
+
+            foreach ($items as $ds) {
+                if ($ds->TrangThai === 'HoanThanh') {
+                    $donGia = (float) ($ds->TongTien ?? 0);
+                    $giamPhanBo = ($tongGocActive > 0 && $tongGiamHD > 0)
+                        ? round($tongGiamHD * ($donGia / $tongGocActive))
+                        : 0;
+                    $giaSauKM = max(0, $donGia - $giamPhanBo);
+                    $vat = floor(($giaSauKM * 0.08) / 1000) * 1000;
+                    $chiTieuHoanThanh += ($giaSauKM + $vat);
+                } elseif ($ds->TrangThai === 'KhongDen') {
+                    $chiTieuKhongDen += (float) ($ds->TienCoc ?? 0);
+                } elseif ($ds->TrangThai === 'DaCoc') {
+                    $tienDangCoc += (float) ($ds->TienCoc ?? 0);
+                }
+            }
+        }
+
+        return [
+            'tong_so_tran'        => $tongSoTran,
+            'tong_hoan_thanh'     => $tongHoanThanh,
+            'tong_bung_san'       => $tongBungSan,
+            'tong_da_coc'         => $tongDaCoc,
+            'tong_da_huy'         => $tongDaHuy,
+            'tong_da_chot'        => $tongDaChot,
+            'ty_le_bung'          => $tyLeBung,
+            'tong_chi_tieu'       => (int) round($chiTieuHoanThanh + $chiTieuKhongDen),
+            'chi_tieu_hoan_thanh' => (int) round($chiTieuHoanThanh),
+            'chi_tieu_khong_den'  => (int) round($chiTieuKhongDen),
+            'tien_dang_coc'       => (int) round($tienDangCoc),
+        ];
+    }
+
     public function layDanhSach()
     {
         $userDangNhap = auth()->user();
@@ -34,34 +107,46 @@ class KhachHangController extends Controller
 
         $danhSach = $query->orderBy('VaiTro')->orderBy('MaNguoiDung', 'desc')->get();
 
-        $data = $danhSach->map(function ($user) use ($userDangNhap) {
-            // Ẩn số dư ví để bảo mật thông tin tài chính khách hàng
+        // Tải toàn bộ đặt sân + hóa đơn/khuyến mãi bằng 1 câu query duy nhất
+        $khachHangIds = $danhSach->where('VaiTro', 'KhachHang')->pluck('MaNguoiDung')->values();
+        $datSanQuery = DatSan::with(['hoaDonDatSan.khuyenMai'])->whereIn('MaNguoiDung', $khachHangIds);
+
+        if ($userDangNhap->VaiTro === 'QuanLySan') {
+            $datSanQuery->whereHas('sanBong', function ($q) use ($userDangNhap) {
+                $q->where('MaCumSan', $userDangNhap->MaCumSan);
+            });
+        }
+
+        $datSanGrouped = $datSanQuery->get()->groupBy('MaNguoiDung');
+
+        $data = $danhSach->map(function ($user) use ($datSanGrouped) {
             $user->makeHidden(['SoDuVi']);
 
             if ($user->VaiTro !== 'KhachHang') {
-                $user->tong_hoan_thanh = 0;
-                $user->tong_bung_san = 0;
-                $user->tong_tran_da_chot = 0;
-                $user->ty_le_bung = 0;
+                $user->tong_so_tran        = 0;
+                $user->tong_hoan_thanh     = 0;
+                $user->tong_bung_san       = 0;
+                $user->tong_tran_da_chot   = 0;
+                $user->ty_le_bung          = 0;
+                $user->tong_chi_tieu       = 0;
+                $user->chi_tieu_hoan_thanh = 0;
+                $user->chi_tieu_khong_den  = 0;
+                $user->tien_dang_coc       = 0;
                 return $user;
             }
 
-            $hoanThanhQuery = DatSan::where('MaNguoiDung', $user->MaNguoiDung)->where('TrangThai', 'HoanThanh');
-            $bungSanQuery = DatSan::where('MaNguoiDung', $user->MaNguoiDung)->where('TrangThai', 'KhongDen');
+            $dsDatSan = $datSanGrouped->get($user->MaNguoiDung, collect());
+            $tk = $this->tinhThongKeDatSan($dsDatSan);
 
-            if ($userDangNhap->VaiTro === 'QuanLySan') {
-                $hoanThanhQuery->whereHas('sanBong', function ($q) use ($userDangNhap) { $q->where('MaCumSan', $userDangNhap->MaCumSan); });
-                $bungSanQuery->whereHas('sanBong', function ($q) use ($userDangNhap) { $q->where('MaCumSan', $userDangNhap->MaCumSan); });
-            }
-
-            $hoanThanh = $hoanThanhQuery->count();
-            $bungSan = $bungSanQuery->count();
-            $tongDaChot = $hoanThanh + $bungSan;
-
-            $user->tong_hoan_thanh = $hoanThanh;
-            $user->tong_bung_san = $bungSan;
-            $user->tong_tran_da_chot = $tongDaChot;
-            $user->ty_le_bung = $tongDaChot > 0 ? round(($bungSan / $tongDaChot) * 100) : 0;
+            $user->tong_so_tran        = $tk['tong_so_tran'];
+            $user->tong_hoan_thanh     = $tk['tong_hoan_thanh'];
+            $user->tong_bung_san       = $tk['tong_bung_san'];
+            $user->tong_tran_da_chot   = $tk['tong_da_chot'];
+            $user->ty_le_bung          = $tk['ty_le_bung'];
+            $user->tong_chi_tieu       = $tk['tong_chi_tieu'];
+            $user->chi_tieu_hoan_thanh = $tk['chi_tieu_hoan_thanh'];
+            $user->chi_tieu_khong_den  = $tk['chi_tieu_khong_den'];
+            $user->tien_dang_coc       = $tk['tien_dang_coc'];
 
             return $user;
         });
@@ -89,10 +174,9 @@ class KhachHangController extends Controller
             }
         }
 
-        // Ẩn số dư ví của khách hàng
         $khachHang->makeHidden(['SoDuVi']);
 
-        $queryDatSan = DatSan::with(['sanBong.cumSan', 'khungGio', 'giaiDau'])
+        $queryDatSan = DatSan::with(['sanBong.cumSan', 'khungGio', 'giaiDau', 'hoaDonDatSan.khuyenMai'])
             ->where('MaNguoiDung', $id);
 
         if ($userDangNhap->VaiTro === 'QuanLySan') {
@@ -102,7 +186,6 @@ class KhachHangController extends Controller
         }
         $lichSuDatSan = $queryDatSan->orderBy('NgayDa', 'desc')->get();
 
-        // CÁCH LY LỊCH SỬ GIAO DỊCH QUA BẢNG HoaDonDatSan
         $queryGiaoDich = GiaoDich::where('MaNguoiDung', $id);
 
         if ($userDangNhap->VaiTro === 'QuanLySan') {
@@ -116,30 +199,14 @@ class KhachHangController extends Controller
 
         $lichSuGiaoDich = $queryGiaoDich->orderBy('NgayTao', 'desc')->get();
 
-        if ($userDangNhap->VaiTro === 'QuanLySan') {
-            $tongSoTran = $lichSuDatSan->count();
-            $tongHoanThanh = $lichSuDatSan->where('TrangThai', 'HoanThanh')->count();
-            $tongBungSan = $lichSuDatSan->where('TrangThai', 'KhongDen')->count();
-        } else {
-            $tongSoTran = DatSan::where('MaNguoiDung', $id)->count();
-            $tongHoanThanh = DatSan::where('MaNguoiDung', $id)->where('TrangThai', 'HoanThanh')->count();
-            $tongBungSan = DatSan::where('MaNguoiDung', $id)->where('TrangThai', 'KhongDen')->count();
-        }
+        $tk = $this->tinhThongKeDatSan($lichSuDatSan);
 
-        $tongDaChot = $tongHoanThanh + $tongBungSan;
-        $tyLeBung = $tongDaChot > 0 ? round(($tongBungSan / $tongDaChot) * 100) : 0;
-
-        $thongKe = [
-            'vneid'           => $khachHang->Vneid,
-            'ten_ngan_hang'   => $khachHang->TenNganHang,
-            'stk_ngan_hang'   => $khachHang->STKNganHang,
-            'ten_tai_khoan'   => $khachHang->TenTaiKhoan,
-            'tong_so_tran'    => $tongSoTran,
-            'tong_hoan_thanh' => $tongHoanThanh,
-            'tong_bung_san'   => $tongBungSan,
-            'tong_da_chot'    => $tongDaChot,
-            'ty_le_bung'      => $tyLeBung
-        ];
+        $thongKe = array_merge([
+            'vneid'         => $khachHang->Vneid,
+            'ten_ngan_hang' => $khachHang->TenNganHang,
+            'stk_ngan_hang' => $khachHang->STKNganHang,
+            'ten_tai_khoan' => $khachHang->TenTaiKhoan,
+        ], $tk);
 
         return response()->json([
             'success'           => true,

@@ -4396,17 +4396,29 @@ let allUsersData = [];
 let allKhachHangData = [];
 let currentViewedKhachHangId = null;
 let currentKhachHangDatSan = [];
+let currentViewedKhachHangDetail = null;
 let currentRoleTab = 'KhachHang';
 let userSearchTerm = '';
 let currentUserPage = 1;
 const itemsPerUserPage = 5;
 let currentUserCumSanFilter = 'All';
 
+// Bộ lọc & sắp xếp riêng cho tab Khách hàng
+let currentCustomerSort = 'default';      // default | spend_desc | spend_asc | matches_desc | matches_asc
+let currentCustomerSpendFilter = 'All';   // All | 0 | under_500k | 500k_2m | over_2m
+let currentCustomerMatchesFilter = 'All'; // All | 0 | 1_5 | 6_15 | over_15
+let latestFilteredCustomers = [];         // Lưu toàn bộ danh sách KH khớp lọc để xuất PDF
+
 // 1. Render màn hình Danh sách
 function renderQuanLyKhachHang() {
     currentViewedKhachHangId = null;
+    currentViewedKhachHangDetail = null;
     currentRoleTab = 'KhachHang';
     userSearchTerm = '';
+    currentUserPage = 1;
+    currentCustomerSort = 'default';
+    currentCustomerSpendFilter = 'All';
+    currentCustomerMatchesFilter = 'All';
 
     const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user'));
     const isAdmin = currentUser.VaiTro === 'Admin';
@@ -4462,13 +4474,45 @@ function renderQuanLyKhachHang() {
         <div class="panel">
             ${tabsHtml}
 
-            <!-- Khung tìm kiếm và Lọc -->
-            <div style="display: flex; gap: 15px; margin: 0 20px 20px 20px; flex-wrap: wrap;">
-                <div style="position: relative; flex: 1; min-width: 250px;">
+            <!-- Khung tìm kiếm, Bộ lọc & Xuất danh sách -->
+            <div style="display: flex; gap: 10px; margin: 0 20px 20px 20px; flex-wrap: wrap; align-items: center;">
+                <div style="position: relative; flex: 1; min-width: 220px;">
                     <i class="fa-solid fa-magnifying-glass" style="position: absolute; left: 12px; top: 12px; color: var(--text-muted);"></i>
-                    <input type="text" id="user-search-input" class="form-control" style="padding-left: 35px;" placeholder="Tìm theo Tên, SĐT, Email..." oninput="handleUserSearch(this.value)">
+                    <input type="text" id="user-search-input" class="form-control" style="padding-left: 35px; height: 38px;" placeholder="Tìm theo Tên, SĐT, Email, VNeID..." oninput="handleUserSearch(this.value)">
                 </div>
+
                 ${filterCumSanHtml}
+
+                <!-- Bộ lọc riêng cho tab Khách hàng -->
+                <div id="kh-extra-filters" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                    <select id="kh-spend-filter" class="form-control" style="width: 175px; height: 38px; padding-top: 0; padding-bottom: 0; font-size: 0.85rem; font-weight: 600; cursor: pointer;" onchange="handleCustomerSpendFilter(this.value)">
+                        <option value="All">Mọi mức chi tiêu</option>
+                        <option value="0">Chưa chi tiêu (0đ)</option>
+                        <option value="under_500k">Dưới 500.000đ</option>
+                        <option value="500k_2m">500.000đ – 2.000.000đ</option>
+                        <option value="over_2m">Trên 2.000.000đ</option>
+                    </select>
+
+                    <select id="kh-matches-filter" class="form-control" style="width: 160px; height: 38px; padding-top: 0; padding-bottom: 0; font-size: 0.85rem; font-weight: 600; cursor: pointer;" onchange="handleCustomerMatchesFilter(this.value)">
+                        <option value="All">Mọi số trận đặt</option>
+                        <option value="0">Chưa đặt (0 trận)</option>
+                        <option value="1_5">Từ 1 – 5 trận</option>
+                        <option value="6_15">Từ 6 – 15 trận</option>
+                        <option value="over_15">Trên 15 trận</option>
+                    </select>
+
+                    <select id="kh-sort-select" class="form-control" style="width: 195px; height: 38px; padding-top: 0; padding-bottom: 0; font-size: 0.85rem; font-weight: 600; color: var(--primary); border-color: #86efac; background: #f0fdf4; cursor: pointer;" onchange="handleCustomerSortChange(this.value)">
+                        <option value="default">Sắp xếp: Mặc định</option>
+                        <option value="spend_desc">Chi tiêu: Cao &rarr; Thấp</option>
+                        <option value="spend_asc">Chi tiêu: Thấp &rarr; Cao</option>
+                        <option value="matches_desc">Số trận: Nhiều &rarr; Ít</option>
+                        <option value="matches_asc">Số trận: Ít &rarr; Nhiều</option>
+                    </select>
+
+                    <button type="button" id="btn-export-kh-list" class="btn-outline-sm" style="height: 38px; padding: 0 14px; background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" onclick="exportCustomerListPDF()">
+                        <i class="fa-solid fa-file-pdf"></i> Xuất danh sách KH
+                    </button>
+                </div>
             </div>
 
             <!-- Bảng danh sách -->
@@ -4478,7 +4522,7 @@ function renderQuanLyKhachHang() {
                         <!-- Render Header bằng JS -->
                     </thead>
                     <tbody id="user-table-body">
-                        <tr><td colspan="6" class="text-center" style="text-align: center;">Đang tải dữ liệu...</td></tr>
+                        <tr><td colspan="7" class="text-center" style="text-align: center;">Đang tải dữ liệu...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -4539,6 +4583,18 @@ function switchUserTab(role, btnElement) {
         }
     }
 
+    // Ẩn/hiện bộ lọc & nút xuất của riêng Khách hàng
+    const khExtra = document.getElementById('kh-extra-filters');
+    if (khExtra) {
+        khExtra.style.display = (role === 'KhachHang') ? 'flex' : 'none';
+    }
+    currentCustomerSort = 'default';
+    currentCustomerSpendFilter = 'All';
+    currentCustomerMatchesFilter = 'All';
+    if (document.getElementById('kh-spend-filter')) document.getElementById('kh-spend-filter').value = 'All';
+    if (document.getElementById('kh-matches-filter')) document.getElementById('kh-matches-filter').value = 'All';
+    if (document.getElementById('kh-sort-select')) document.getElementById('kh-sort-select').value = 'default';
+
     filterAndRenderUsers();
 }
 
@@ -4569,6 +4625,7 @@ async function loadDanhSachUsersAPI() {
 
 function handleUserSearch(value) {
     userSearchTerm = value.toLowerCase().trim();
+    currentUserPage = 1;
     filterAndRenderUsers();
 }
 
@@ -4578,9 +4635,28 @@ function handleUserCumSanFilter(value) {
     filterAndRenderUsers();
 }
 
+function handleCustomerSpendFilter(value) {
+    currentCustomerSpendFilter = value;
+    currentUserPage = 1;
+    filterAndRenderUsers();
+}
+
+function handleCustomerMatchesFilter(value) {
+    currentCustomerMatchesFilter = value;
+    currentUserPage = 1;
+    filterAndRenderUsers();
+}
+
+function handleCustomerSortChange(value) {
+    currentCustomerSort = value;
+    currentUserPage = 1;
+    filterAndRenderUsers();
+}
+
 function filterAndRenderUsers() {
-    const filtered = allUsersData.filter(user => {
+    let filtered = allUsersData.filter(user => {
         const matchTab = user.VaiTro === currentRoleTab;
+        if (!matchTab) return false;
 
         let matchCumSan = true;
         if (currentUserCumSanFilter !== 'All') {
@@ -4592,9 +4668,41 @@ function filterAndRenderUsers() {
             user.SoDienThoai.includes(userSearchTerm) || 
             (user.Email && user.Email.toLowerCase().includes(userSearchTerm)) ||
             (user.Vneid && String(user.Vneid).includes(userSearchTerm));
-        
-        return matchTab && matchCumSan && matchSearch;
+
+        if (!matchCumSan || !matchSearch) return false;
+
+        // Lọc thêm theo Chi tiêu & Số trận nếu đang ở tab Khách hàng
+        if (currentRoleTab === 'KhachHang') {
+            const spend = Number(user.tong_chi_tieu || 0);
+            const matches = Number(user.tong_so_tran || 0);
+
+            if (currentCustomerSpendFilter === '0' && spend !== 0) return false;
+            if (currentCustomerSpendFilter === 'under_500k' && !(spend > 0 && spend < 500000)) return false;
+            if (currentCustomerSpendFilter === '500k_2m' && !(spend >= 500000 && spend <= 2000000)) return false;
+            if (currentCustomerSpendFilter === 'over_2m' && !(spend > 2000000)) return false;
+
+            if (currentCustomerMatchesFilter === '0' && matches !== 0) return false;
+            if (currentCustomerMatchesFilter === '1_5' && !(matches >= 1 && matches <= 5)) return false;
+            if (currentCustomerMatchesFilter === '6_15' && !(matches >= 6 && matches <= 15)) return false;
+            if (currentCustomerMatchesFilter === 'over_15' && !(matches > 15)) return false;
+        }
+
+        return true;
     });
+
+    // Sắp xếp danh sách Khách hàng theo tiêu chí đang chọn
+    if (currentRoleTab === 'KhachHang') {
+        if (currentCustomerSort === 'spend_desc') {
+            filtered.sort((a, b) => Number(b.tong_chi_tieu || 0) - Number(a.tong_chi_tieu || 0));
+        } else if (currentCustomerSort === 'spend_asc') {
+            filtered.sort((a, b) => Number(a.tong_chi_tieu || 0) - Number(b.tong_chi_tieu || 0));
+        } else if (currentCustomerSort === 'matches_desc') {
+            filtered.sort((a, b) => Number(b.tong_so_tran || 0) - Number(a.tong_so_tran || 0));
+        } else if (currentCustomerSort === 'matches_asc') {
+            filtered.sort((a, b) => Number(a.tong_so_tran || 0) - Number(b.tong_so_tran || 0));
+        }
+        latestFilteredCustomers = [...filtered];
+    }
 
     const thead = document.getElementById('user-table-head');
     if (currentRoleTab === 'KhachHang') {
@@ -4603,6 +4711,7 @@ function filterAndRenderUsers() {
                 <th>Khách hàng</th>
                 <th>Liên hệ</th>
                 <th style="text-align: center;">Định danh VNeID</th>
+                <th style="text-align: right;">Tổng chi tiêu / Số trận</th>
                 <th style="text-align: center;">Tỷ lệ Bùng sân</th>
                 <th style="text-align: center;">Trạng thái</th>
                 <th style="text-align: center;">Hành động</th>
@@ -4629,7 +4738,7 @@ function filterAndRenderUsers() {
 
     const tbody = document.getElementById('user-table-body');
     if (pageData.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" class="text-center text-muted" style="padding: 40px; text-align: center;">Không tìm thấy dữ liệu.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted" style="padding: 40px; text-align: center;">Không tìm thấy dữ liệu.</td></tr>`;
         document.getElementById('user-pagination').innerHTML = '';
         return;
     }
@@ -4639,24 +4748,26 @@ function filterAndRenderUsers() {
             ? `<span class="badge badge-danger"><i class="fa-solid fa-lock"></i> Bị khóa</span>` 
             : `<span class="badge badge-success"><i class="fa-solid fa-check-circle"></i> Hoạt động</span>`;
         
-        // 1. UI CHO KHÁCH HÀNG
         if (currentRoleTab === 'KhachHang') {
             let tyLeBungHtml = `<span style="color: #64748b; font-size: 0.85rem;">Chưa có dữ liệu</span>`;
             if (u.tong_tran_da_chot > 0) {
                 const isNguyHiem = u.ty_le_bung >= 30 || u.tong_bung_san >= 3; 
                 const color = isNguyHiem ? '#ef4444' : (u.ty_le_bung > 0 ? '#f59e0b' : '#16a34a');
                 tyLeBungHtml = `
-                    <div style="font-size: 1.1rem; font-weight: bold; color: ${color};">${u.ty_le_bung}%</div>
-                    <div style="font-size: 0.8rem; color: var(--text-muted);">${u.tong_bung_san} bùng / ${u.tong_tran_da_chot} chốt</div>
-                    ${isNguyHiem ? `<div style="font-size:0.75rem; color:#ef4444; margin-top:2px;"><i class="fa-solid fa-triangle-exclamation"></i> Rủi ro cao</div>` : ''}
+                    <div style="font-size: 1.05rem; font-weight: bold; color: ${color};">${u.ty_le_bung}%</div>
+                    <div style="font-size: 0.78rem; color: var(--text-muted);">${u.tong_bung_san} bùng / ${u.tong_tran_da_chot} chốt</div>
+                    ${isNguyHiem ? `<div style="font-size:0.74rem; color:#ef4444; margin-top:2px;"><i class="fa-solid fa-triangle-exclamation"></i> Rủi ro cao</div>` : ''}
                 `;
             }
+
+            const tongChi = Number(u.tong_chi_tieu || 0);
+            const tongTran = Number(u.tong_so_tran || 0);
 
             return `
                 <tr>
                     <td>
                         <div style="display: flex; align-items: center; gap: 12px;">
-                            <div style="width: 40px; height: 40px; border-radius: 50%; background: #e2e8f0; display: flex; align-items: center; justify-content: center; font-weight: bold; color: #64748b;">${u.HoTen.charAt(0).toUpperCase()}</div>
+                            <div style="width: 40px; height: 40px; border-radius: 50%; background: #e2e8f0; display: flex; align-items: center; justify-content: center; font-weight: bold; color: #64748b; flex-shrink: 0;">${u.HoTen.charAt(0).toUpperCase()}</div>
                             <div>
                                 <strong style="color: var(--text-dark);">${u.HoTen}</strong><br>
                                 <span style="font-size: 0.8rem; color: var(--text-muted);">Mã: ${u.MaNguoiDung || u.ID}</span>
@@ -4669,15 +4780,19 @@ function filterAndRenderUsers() {
                     </td>
                     <td style="text-align: center;">
                         ${u.Vneid 
-                            ? `<strong style="color: #334155; font-family: monospace; font-size: 0.95rem; background: #f1f5f9; padding: 4px 10px; border-radius: 6px; border: 1px solid #e2e8f0;">${u.Vneid}</strong>` 
-                            : `<span style="color: #94a3b8; font-size: 0.85rem; font-style: italic;">Chưa cập nhật</span>`}
+                            ? `<strong style="color: #334155; font-family: monospace; font-size: 0.92rem; background: #f1f5f9; padding: 4px 10px; border-radius: 6px; border: 1px solid #e2e8f0;">${u.Vneid}</strong>` 
+                            : `<span style="color: #94a3b8; font-size: 0.84rem; font-style: italic;">Chưa cập nhật</span>`}
+                    </td>
+                    <td style="text-align: right; white-space: nowrap;">
+                        <div style="font-weight: 800; color: ${tongChi > 0 ? '#047857' : '#94a3b8'}; font-size: 0.98rem;">${tongChi.toLocaleString('vi-VN')}đ</div>
+                        <div style="font-size: 0.78rem; color: #475569; margin-top: 2px;"><strong>${tongTran}</strong> trận đặt (${u.tong_hoan_thanh || 0} HT)</div>
                     </td>
                     <td style="text-align: center;">${tyLeBungHtml}</td>
-                    <td style="text-align: center;">${statusBadge}</td>
-                    <td style="text-align: center;"><button class="btn-outline-sm" onclick="renderChiTietKhachHang('${u.ID}')"><i class="fa-solid fa-eye"></i> Chi tiết</button></td>
+                    <td style="text-align: center; white-space: nowrap;">${statusBadge}</td>
+                    <td style="text-align: center; white-space: nowrap;"><button class="btn-outline-sm" onclick="renderChiTietKhachHang('${u.ID}')"><i class="fa-solid fa-eye"></i> Chi tiết</button></td>
                 </tr>
             `;
-        } 
+        }
         // 2. UI CHO NHÂN VIÊN / QUẢN LÝ SÂN / ADMIN (Click vào dòng hoặc nút Chi tiết sẽ mở Modal thông tin chi tiết)
         else {
             let roleBadge = '';
@@ -4930,6 +5045,9 @@ async function renderChiTietKhachHang(id) {
             tk.ty_le_bung = Math.round((tk.tong_bung_san / tk.tong_da_chot) * 100);
         }
 
+        // Lưu cache thông tin khách hàng đang xem để xuất PDF
+        currentViewedKhachHangDetail = { kh, tk, dsDatSan, dsGiaoDich };
+
         // Ô 1: Hiển thị Thông tin Tài khoản Ngân hàng của Khách hàng
         const tenNH = tk.ten_ngan_hang || kh.TenNganHang;
         const stkNH = tk.stk_ngan_hang || kh.STKNganHang;
@@ -4989,11 +5107,25 @@ async function renderChiTietKhachHang(id) {
                         </div>
                     </div>
                 </div>
-                <div>${lockBtnHtml}</div>
+                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    <button type="button" class="btn-outline-sm" style="height: 42px; padding: 0 16px; background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" onclick="exportCustomerDetailPDF()">
+                        <i class="fa-solid fa-file-pdf"></i> Xuất thông tin chi tiết
+                    </button>
+                    ${lockBtnHtml}
+                </div>
             </div>
 
-            <!-- 4 Ô Thông tin & Thống kê (Đã thay thế Số dư ví & Tổng tiền nạp) -->
-            <div class="stat-grid" style="margin-bottom: 24px;">
+            <!-- 5 Ô Thông tin & Thống kê Khách hàng -->
+            <div class="stat-grid" style="grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-bottom: 24px;">
+                <div class="stat-card" style="border-left: 4px solid #10b981;">
+                    <div class="stat-title">Tổng tiền đã chi cho sân</div>
+                    <div class="stat-value" style="color: #047857;">${Number(tk.tong_chi_tieu || 0).toLocaleString('vi-VN')}đ</div>
+                    <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 4px;">
+                        ${Number(tk.tien_dang_coc || 0) > 0
+                            ? `Đang cọc: <strong style="color:#b45309;">${Number(tk.tien_dang_coc).toLocaleString('vi-VN')}đ</strong>`
+                            : '(Hoàn thành + Cọc không đến)'}
+                    </div>
+                </div>
                 <div class="stat-card">
                     <div class="stat-title">Tài khoản ngân hàng</div>
                     ${nganHangCardHtml}
@@ -14188,6 +14320,399 @@ window.exportClusterComparisonPDF = function() {
                     <strong>Admin hệ thống (Người lập)</strong><br>
                     <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
                     <div style="margin-top:48px; font-weight:700;">${currentUser.HoTen || ''}</div>
+                </div>
+            </div>
+
+            <script>window.onload = function(){ setTimeout(() => window.print(), 350); };<\/script>
+        </body>
+        </html>
+    `);
+    printWin.document.close();
+};
+
+// ======================================================
+// XUẤT PDF 5: XUẤT DANH SÁCH KHÁCH HÀNG (THEO ĐÚNG BỘ LỌC & SẮP XẾP HIỆN TẠI)
+// ======================================================
+window.exportCustomerListPDF = function() {
+    const list = latestFilteredCustomers || [];
+    if (list.length === 0) {
+        return showSystemModal('Không có dữ liệu', 'Không có khách hàng nào khớp với bộ lọc hiện tại để xuất!', 'error');
+    }
+
+    const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
+    const isAdmin = currentUser.VaiTro === 'Admin';
+    const scopeName = isAdmin
+        ? 'Toàn hệ thống DN Football'
+        : (currentUser.cum_san?.TenCumSan || window.currentClusterNameAdmin || 'Cụm sân của bạn');
+    const exportedAt = new Date().toLocaleString('vi-VN');
+
+    const spendLabelMap = {
+        'All': 'Mọi mức chi tiêu',
+        '0': 'Chưa chi tiêu (0đ)',
+        'under_500k': 'Dưới 500.000đ',
+        '500k_2m': '500.000đ – 2.000.000đ',
+        'over_2m': 'Trên 2.000.000đ'
+    };
+    const matchLabelMap = {
+        'All': 'Mọi số trận đặt',
+        '0': 'Chưa đặt (0 trận)',
+        '1_5': '1 – 5 trận',
+        '6_15': '6 – 15 trận',
+        'over_15': 'Trên 15 trận'
+    };
+    const sortLabelMap = {
+        'default': 'Mặc định',
+        'spend_desc': 'Chi tiêu: Cao → Thấp',
+        'spend_asc': 'Chi tiêu: Thấp → Cao',
+        'matches_desc': 'Số trận: Nhiều → Ít',
+        'matches_asc': 'Số trận: Ít → Nhiều'
+    };
+
+    const filterDesc = [
+        spendLabelMap[currentCustomerSpendFilter] || 'Mọi mức chi tiêu',
+        matchLabelMap[currentCustomerMatchesFilter] || 'Mọi số trận',
+        `Sắp xếp: ${sortLabelMap[currentCustomerSort] || 'Mặc định'}`,
+        userSearchTerm ? `Từ khóa: "${userSearchTerm}"` : ''
+    ].filter(Boolean).join(' • ');
+
+    const totalCustomers = list.length;
+    const lockedCount = list.filter(u => u.TrangThaiKhoa).length;
+    const activeCount = totalCustomers - lockedCount;
+    const totalSpend = list.reduce((s, u) => s + Number(u.tong_chi_tieu || 0), 0);
+    const totalMatches = list.reduce((s, u) => s + Number(u.tong_so_tran || 0), 0);
+    const totalHT = list.reduce((s, u) => s + Number(u.tong_hoan_thanh || 0), 0);
+    const totalKD = list.reduce((s, u) => s + Number(u.tong_bung_san || 0), 0);
+    const avgSpend = totalCustomers > 0 ? Math.round(totalSpend / totalCustomers) : 0;
+
+    const rowsHtml = list.map((u, idx) => {
+        const spend = Number(u.tong_chi_tieu || 0);
+        const matches = Number(u.tong_so_tran || 0);
+        const bungColor = Number(u.ty_le_bung || 0) >= 30 ? '#dc2626' : (Number(u.ty_le_bung || 0) > 0 ? '#b45309' : '#047857');
+        const statusHtml = u.TrangThaiKhoa
+            ? `<span style="color:#dc2626; font-weight:700; white-space:nowrap;">Bị khóa</span>`
+            : `<span style="color:#047857; font-weight:700; white-space:nowrap;">Hoạt động</span>`;
+
+        return `
+            <tr>
+                <td style="text-align:center;">${idx + 1}</td>
+                <td style="text-align:center; font-family:monospace; font-weight:700; white-space:nowrap;">${u.MaNguoiDung || u.ID}</td>
+                <td>
+                    <strong>${u.HoTen}</strong><br>
+                    <span style="font-size:10.5px; color:#64748b;">${u.SoDienThoai || ''}${u.Email ? ' • ' + u.Email : ''}</span>
+                </td>
+                <td style="text-align:center; font-family:monospace;">${u.Vneid || '--'}</td>
+                <td style="text-align:center;">
+                    <strong>${matches}</strong> trận<br>
+                    <span style="font-size:10.5px; color:#64748b;">(${u.tong_hoan_thanh || 0} HT / ${u.tong_bung_san || 0} KĐ)</span>
+                </td>
+                <td style="text-align:center; font-weight:700; color:${bungColor};">${u.ty_le_bung || 0}%</td>
+                <td style="text-align:right; font-weight:800; color:#0b5d3b; white-space:nowrap;">${spend.toLocaleString('vi-VN')}đ</td>
+                <td style="text-align:center;">${statusHtml}</td>
+            </tr>
+        `;
+    }).join('');
+
+    const printWin = window.open('', '_blank', 'width=1100,height=780');
+    if (!printWin) return showSystemModal('Cảnh báo', 'Vui lòng cho phép mở cửa sổ Pop-up để in / lưu PDF!', 'error');
+
+    printWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="vi">
+        <head>
+            <meta charset="UTF-8">
+            <title>Danh sách Khách hàng - DN Football</title>
+            <style>
+                @page { size: A4 landscape; margin: 11mm; }
+                body { font-family: Arial, sans-serif; color: #0f172a; margin: 16px; font-size: 12px; line-height: 1.4; }
+                .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #0b5d3b; padding-bottom: 10px; margin-bottom: 14px; }
+                .brand { font-size: 15px; font-weight: 800; color: #0b5d3b; text-transform: uppercase; }
+                .title { font-size: 18px; font-weight: 800; text-align: right; text-transform: uppercase; }
+                .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 20px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 9px 14px; margin-bottom: 14px; }
+                .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+                .kpi { border: 1px solid #cbd5e1; border-left: 4px solid #0b5d3b; border-radius: 6px; padding: 9px 12px; background: #fff; }
+                .kpi-lbl { font-size: 10.5px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+                .kpi-val { font-size: 15.5px; font-weight: 800; margin-top: 3px; }
+                .kpi-sub { font-size: 10.5px; color: #475569; margin-top: 2px; }
+                table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px; }
+                th, td { border: 1px solid #cbd5e1; padding: 6px 7px; vertical-align: middle; }
+                th { background: #f1f5f9; font-weight: 700; color: #0f172a; }
+                .total-row td { background: #ecfdf5; font-weight: 800; color: #065f46; }
+                .sign-row { display: flex; justify-content: flex-end; gap: 70px; margin-top: 24px; padding-right: 20px; text-align: center; page-break-inside: avoid; }
+                .sign-row > div { min-width: 210px; }
+                @media print { body { margin: 0; } }
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <div>
+                    <div class="brand">HỆ THỐNG SÂN BÓNG ĐÁ DN FOOTBALL</div>
+                    <div style="margin-top:3px; color:#334155;">Phạm vi: <strong>${scopeName}</strong></div>
+                </div>
+                <div>
+                    <div class="title">BÁO CÁO DANH SÁCH KHÁCH HÀNG</div>
+                    <div style="text-align:right; color:#64748b; font-size:11px; margin-top:3px;">Ngày xuất: ${exportedAt}</div>
+                </div>
+            </div>
+
+            <div class="meta">
+                <div><strong>Người xuất báo cáo:</strong> ${currentUser.HoTen || 'Quản trị viên'} (${isAdmin ? 'Admin hệ thống' : 'Quản lý cụm sân'})</div>
+                <div><strong>Số lượng khớp lọc:</strong> ${totalCustomers} khách hàng (${activeCount} hoạt động • ${lockedCount} bị khóa)</div>
+                <div style="grid-column: 1 / -1;"><strong>Bộ lọc đang áp dụng:</strong> ${filterDesc}</div>
+            </div>
+
+            <div class="kpi-grid">
+                <div class="kpi">
+                    <div class="kpi-lbl">Tổng khách hàng</div>
+                    <div class="kpi-val" style="color:#0f172a;">${totalCustomers} người</div>
+                    <div class="kpi-sub">Hoạt động: ${activeCount} • Khóa: ${lockedCount}</div>
+                </div>
+                <div class="kpi" style="border-left-color:#16a34a; background:#f0fdf4;">
+                    <div class="kpi-lbl" style="color:#166534;">Tổng tiền đã chi cho sân</div>
+                    <div class="kpi-val" style="color:#047857;">${totalSpend.toLocaleString('vi-VN')}đ</div>
+                    <div class="kpi-sub">Hoàn thành (gồm VAT) + Cọc không đến</div>
+                </div>
+                <div class="kpi" style="border-left-color:#2563eb;">
+                    <div class="kpi-lbl">Tổng số trận đã đặt</div>
+                    <div class="kpi-val" style="color:#1d4ed8;">${totalMatches} trận</div>
+                    <div class="kpi-sub">Hoàn thành: ${totalHT} • Không đến: ${totalKD}</div>
+                </div>
+                <div class="kpi" style="border-left-color:#d97706;">
+                    <div class="kpi-lbl">Chi tiêu bình quân / khách</div>
+                    <div class="kpi-val" style="color:#b45309;">${avgSpend.toLocaleString('vi-VN')}đ</div>
+                    <div class="kpi-sub">Tính trên nhóm khách khớp lọc</div>
+                </div>
+            </div>
+
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:36px; text-align:center;">STT</th>
+                        <th style="width:76px; text-align:center;">Mã KH</th>
+                        <th style="text-align:left;">Họ tên & Thông tin liên hệ</th>
+                        <th style="width:110px; text-align:center;">Số VNeID</th>
+                        <th style="width:115px; text-align:center;">Số trận đặt</th>
+                        <th style="width:78px; text-align:center;">Tỷ lệ bùng</th>
+                        <th style="width:120px; text-align:right;">Tổng chi tiêu</th>
+                        <th style="width:82px; text-align:center;">Trạng thái</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rowsHtml}
+                    <tr class="total-row">
+                        <td colspan="4" style="text-align:right;">TỔNG CỘNG (${totalCustomers} KHÁCH HÀNG):</td>
+                        <td style="text-align:center;">${totalMatches} trận (${totalHT} HT)</td>
+                        <td style="text-align:center;">--</td>
+                        <td style="text-align:right; font-size:12.5px;">${totalSpend.toLocaleString('vi-VN')}đ</td>
+                        <td style="text-align:center;">--</td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <div class="sign-row">
+                <div>
+                    <strong>Người lập báo cáo</strong><br>
+                    <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                    <div style="margin-top:48px; font-weight:700;">${currentUser.HoTen || ''}</div>
+                </div>
+                <div>
+                    <strong>Xác nhận Ban Quản Lý</strong><br>
+                    <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                </div>
+            </div>
+
+            <script>window.onload = function(){ setTimeout(() => window.print(), 350); };<\/script>
+        </body>
+        </html>
+    `);
+    printWin.document.close();
+};
+// ======================================================
+// XUẤT PDF 6: XUẤT THÔNG TIN CHI TIẾT 1 KHÁCH HÀNG & LỊCH SỬ ĐẶT SÂN (THEO BỘ LỌC TRẠNG THÁI)
+// ======================================================
+window.exportCustomerDetailPDF = function() {
+    const detail = currentViewedKhachHangDetail;
+    if (!detail || !detail.kh) {
+        return showSystemModal('Chưa có dữ liệu', 'Không tìm thấy thông tin khách hàng để xuất!', 'error');
+    }
+
+    const { kh, tk, dsDatSan } = detail;
+    const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
+    const isAdmin = currentUser.VaiTro === 'Admin';
+    const scopeName = isAdmin
+        ? 'Toàn hệ thống DN Football'
+        : (currentUser.cum_san?.TenCumSan || window.currentClusterNameAdmin || 'Cụm sân trực thuộc');
+    const exportedAt = new Date().toLocaleString('vi-VN');
+
+    // Lấy trạng thái đang chọn ở bộ lọc Lịch sử Đặt sân
+    const selectedStatus = document.querySelector('#kh-filter-container select')?.value || 'All';
+    const filterLabelMap = {
+        All: 'Tất cả trạng thái',
+        DaCoc: 'Đã cọc',
+        HoanThanh: 'Hoàn thành',
+        DaHuy: 'Đã hủy',
+        KhongDen: 'Không đến'
+    };
+    const filterLabel = filterLabelMap[selectedStatus] || selectedStatus;
+
+    const allMatches = Array.isArray(dsDatSan) ? dsDatSan : [];
+    const filteredDatSan = (selectedStatus === 'All')
+        ? allMatches
+        : allMatches.filter(item => item.TrangThai === selectedStatus);
+
+    const tenNH = tk.ten_ngan_hang || kh.TenNganHang;
+    const stkNH = tk.stk_ngan_hang || kh.STKNganHang;
+    const chuTK = tk.ten_tai_khoan || kh.TenTaiKhoan;
+    const bankStr = (tenNH && stkNH) ? `${tenNH} - ${stkNH} (${chuTK || kh.HoTen})` : 'Chưa liên kết ngân hàng';
+
+    const statusMap = {
+        DaCoc: 'Đã cọc',
+        HoanThanh: 'Hoàn thành',
+        DaHuy: 'Đã hủy',
+        KhongDen: 'Không đến'
+    };
+
+    const sumGiaGoc = filteredDatSan.reduce((s, item) => s + Number(item.TongTien || 0), 0);
+    const sumTienCoc = filteredDatSan.reduce((s, item) => s + Number(item.TienCoc || 0), 0);
+
+    const rowsHtml = filteredDatSan.length > 0
+        ? filteredDatSan.map((item, idx) => {
+            const maVe = item.ID_GiaiDau ? `GD-${item.ID_GiaiDau}` : `PT-${item.ID}`;
+            const maHD = item.MaHoaDonDatSan ? `#${item.MaHoaDonDatSan}` : '--';
+            const tenSan = item.san_bong?.TenSan || 'N/A';
+            const tenCum = item.san_bong?.cum_san?.TenCumSan || '';
+            const ngayFmt = item.NgayDa ? String(item.NgayDa).substring(0, 10).split('-').reverse().join('/') : '--';
+            const gioFmt = item.khung_gio ? `${item.khung_gio.GioBatDau.substring(0, 5)} - ${item.khung_gio.GioKetThuc.substring(0, 5)}` : '--';
+            const loaiHinh = item.ID_GiaiDau ? `Giải đấu${item.giai_dau ? ': ' + item.giai_dau.TenGiaiDau : ''}` : 'Phong trào';
+            const stText = statusMap[item.TrangThai] || item.TrangThai;
+
+            return `
+                <tr>
+                    <td style="text-align:center;">${idx + 1}</td>
+                    <td style="text-align:center; font-family:monospace; font-weight:700; white-space:nowrap;">#${maVe}</td>
+                    <td style="text-align:center; font-family:monospace; white-space:nowrap;">${maHD}</td>
+                    <td><strong>${tenSan}</strong>${tenCum ? `<br><span style="font-size:10.5px; color:#64748b;">${tenCum}</span>` : ''}</td>
+                    <td>${loaiHinh}</td>
+                    <td style="text-align:center; white-space:nowrap;">${ngayFmt}<br><strong style="color:#0b5d3b;">${gioFmt}</strong></td>
+                    <td style="text-align:center; white-space:nowrap;">${stText}</td>
+                    <td style="text-align:right; white-space:nowrap;">${Number(item.TongTien || 0).toLocaleString('vi-VN')}đ</td>
+                    <td style="text-align:right; white-space:nowrap; color:#047857;">${Number(item.TienCoc || 0).toLocaleString('vi-VN')}đ</td>
+                </tr>
+            `;
+        }).join('') + `
+            <tr class="total-row">
+                <td colspan="7" style="text-align:right;">TỔNG CỘNG (${filteredDatSan.length} TRẬN KHỚP LỌC):</td>
+                <td style="text-align:right; white-space:nowrap;">${sumGiaGoc.toLocaleString('vi-VN')}đ</td>
+                <td style="text-align:right; white-space:nowrap;">${sumTienCoc.toLocaleString('vi-VN')}đ</td>
+            </tr>
+        `
+        : `<tr><td colspan="9" style="text-align:center; color:#64748b; padding:16px;">Không có lịch sử đặt sân nào ở trạng thái "${filterLabel}".</td></tr>`;
+
+    const printWin = window.open('', '_blank', 'width=1050,height=780');
+    if (!printWin) return showSystemModal('Cảnh báo', 'Vui lòng cho phép mở cửa sổ Pop-up để in / lưu PDF!', 'error');
+
+    printWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="vi">
+        <head>
+            <meta charset="UTF-8">
+            <title>Hồ sơ Khách hàng ${kh.HoTen} (${kh.MaNguoiDung || kh.ID}) - DN Football</title>
+            <style>
+                @page { size: A4 landscape; margin: 10mm; }
+                body { font-family: Arial, sans-serif; color: #0f172a; margin: 16px; font-size: 12px; line-height: 1.45; }
+                .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #0b5d3b; padding-bottom: 10px; margin-bottom: 14px; }
+                .brand { font-size: 15px; font-weight: 800; color: #0b5d3b; text-transform: uppercase; }
+                .title { font-size: 17.5px; font-weight: 800; text-align: right; text-transform: uppercase; }
+                .profile-box { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 22px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 11px 15px; margin-bottom: 14px; }
+                .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+                .kpi { border: 1px solid #cbd5e1; border-left: 4px solid #0b5d3b; border-radius: 6px; padding: 9px 12px; background: #fff; }
+                .kpi-lbl { font-size: 10.5px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+                .kpi-val { font-size: 15.5px; font-weight: 800; margin-top: 3px; }
+                .kpi-sub { font-size: 10.5px; color: #475569; margin-top: 2px; }
+                .sec-title { font-size: 13px; font-weight: 800; color: #0b5d3b; text-transform: uppercase; margin: 14px 0 7px 0; display: flex; justify-content: space-between; align-items: center; }
+                .filter-tag { font-size: 11px; font-weight: 700; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; padding: 2px 9px; border-radius: 99px; text-transform: none; }
+                table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px; }
+                th, td { border: 1px solid #cbd5e1; padding: 6px 7px; vertical-align: middle; }
+                th { background: #f1f5f9; font-weight: 700; color: #0f172a; }
+                .total-row td { background: #ecfdf5; font-weight: 800; color: #065f46; }
+                .sign-row { display: flex; justify-content: flex-end; gap: 70px; margin-top: 24px; padding-right: 20px; text-align: center; page-break-inside: avoid; }
+                .sign-row > div { min-width: 210px; }
+                @media print { body { margin: 0; } }
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <div>
+                    <div class="brand">HỆ THỐNG SÂN BÓNG ĐÁ DN FOOTBALL</div>
+                    <div style="margin-top:3px; color:#334155;">Phạm vi thống kê: <strong>${scopeName}</strong></div>
+                </div>
+                <div>
+                    <div class="title">HỒ SƠ CHI TIẾT KHÁCH HÀNG</div>
+                    <div style="text-align:right; color:#64748b; font-size:11px; margin-top:4px;">Ngày xuất: ${exportedAt}</div>
+                </div>
+            </div>
+
+            <div class="profile-box">
+                <div><strong>Họ và tên:</strong> ${kh.HoTen} (Mã: #${kh.MaNguoiDung || kh.ID})</div>
+                <div><strong>Trạng thái tài khoản:</strong> ${kh.TrangThaiKhoa ? '<span style="color:#dc2626; font-weight:700;">Đang bị khóa</span>' : '<span style="color:#047857; font-weight:700;">Đang hoạt động</span>'}</div>
+                <div><strong>Số điện thoại:</strong> ${kh.SoDienThoai || 'Chưa cập nhật'}</div>
+                <div><strong>Email:</strong> ${kh.Email || 'Chưa cập nhật'}</div>
+                <div><strong>Số định danh VNeID:</strong> ${tk.vneid || kh.Vneid || 'Chưa cập nhật'}</div>
+                <div><strong>Tài khoản ngân hàng:</strong> ${bankStr}</div>
+            </div>
+
+            <div class="kpi-grid">
+                <div class="kpi" style="border-left-color:#16a34a; background:#f0fdf4;">
+                    <div class="kpi-lbl" style="color:#166534;">Tổng tiền đã chi cho sân</div>
+                    <div class="kpi-val" style="color:#047857;">${Number(tk.tong_chi_tieu || 0).toLocaleString('vi-VN')}đ</div>
+                    <div class="kpi-sub">HT: ${Number(tk.chi_tieu_hoan_thanh || 0).toLocaleString('vi-VN')}đ &bull; KĐ: ${Number(tk.chi_tieu_khong_den || 0).toLocaleString('vi-VN')}đ</div>
+                </div>
+                <div class="kpi" style="border-left-color:#2563eb;">
+                    <div class="kpi-lbl">Tổng số trận đã đặt</div>
+                    <div class="kpi-val" style="color:#1d4ed8;">${tk.tong_so_tran} trận</div>
+                    <div class="kpi-sub">Hoàn thành: ${tk.tong_hoan_thanh} trận</div>
+                </div>
+                <div class="kpi" style="border-left-color:#d97706;">
+                    <div class="kpi-lbl">Tỷ lệ bùng sân</div>
+                    <div class="kpi-val" style="color:${tk.ty_le_bung >= 30 ? '#dc2626' : '#047857'};">${tk.ty_le_bung}%</div>
+                    <div class="kpi-sub">${tk.tong_bung_san} không đến / ${tk.tong_da_chot} trận chốt</div>
+                </div>
+                <div class="kpi" style="border-left-color:#7c3aed;">
+                    <div class="kpi-lbl">Tiền đang đặt cọc</div>
+                    <div class="kpi-val" style="color:#6d28d9;">${Number(tk.tien_dang_coc || 0).toLocaleString('vi-VN')}đ</div>
+                    <div class="kpi-sub">Cho các trận sắp tới</div>
+                </div>
+            </div>
+
+            <div class="sec-title">
+                <span>Lịch sử đặt sân chi tiết (${filteredDatSan.length}/${allMatches.length} trận)</span>
+                <span class="filter-tag">Bộ lọc lịch sử: ${filterLabel}</span>
+            </div>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:34px; text-align:center;">STT</th>
+                        <th style="width:74px; text-align:center;">Mã Vé</th>
+                        <th style="width:76px; text-align:center;">Mã HĐ</th>
+                        <th style="text-align:left;">Sân bóng & Cơ sở</th>
+                        <th style="text-align:left;">Hình thức</th>
+                        <th style="width:110px; text-align:center;">Ngày & Giờ đá</th>
+                        <th style="width:80px; text-align:center;">Trạng thái</th>
+                        <th style="width:95px; text-align:right;">Giá sân gốc</th>
+                        <th style="width:92px; text-align:right;">Tiền cọc</th>
+                    </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+            </table>
+
+            <div class="sign-row">
+                <div>
+                    <strong>Người xuất hồ sơ</strong><br>
+                    <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                    <div style="margin-top:48px; font-weight:700;">${currentUser.HoTen || ''}</div>
+                </div>
+                <div>
+                    <strong>Xác nhận Ban Quản lý</strong><br>
+                    <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
                 </div>
             </div>
 
