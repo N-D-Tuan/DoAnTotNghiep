@@ -4411,6 +4411,7 @@ let currentCustomerSort = 'default';      // default | spend_desc | spend_asc | 
 let currentCustomerSpendFilter = 'All';   // All | 0 | under_500k | 500k_2m | over_2m
 let currentCustomerMatchesFilter = 'All'; // All | 0 | 1_5 | 6_15 | over_15
 let latestFilteredCustomers = [];         // Lưu toàn bộ danh sách KH khớp lọc để xuất PDF
+let latestFilteredInternalUsers = [];
 
 // 1. Render màn hình Danh sách
 function renderQuanLyKhachHang() {
@@ -4485,6 +4486,11 @@ function renderQuanLyKhachHang() {
                 </div>
 
                 ${filterCumSanHtml}
+
+                <!-- Nút xuất danh sách riêng cho tab Nhân viên / Quản lý sân / Admin -->
+                <button type="button" id="btn-export-internal-list" class="btn-outline-sm" style="height: 38px; padding: 0 14px; background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; font-weight: 700; display: none; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" onclick="exportInternalUsersListPDF()">
+                    <i class="fa-solid fa-file-pdf"></i> <span id="btn-export-internal-text">Xuất danh sách</span>
+                </button>
 
                 <!-- Bộ lọc riêng cho tab Khách hàng -->
                 <div id="kh-extra-filters" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
@@ -4591,6 +4597,26 @@ function switchUserTab(role, btnElement) {
     if (khExtra) {
         khExtra.style.display = (role === 'KhachHang') ? 'flex' : 'none';
     }
+
+    // Ẩn/hiện nút Xuất danh sách cho các tab Nội bộ (Nhân viên / Quản lý sân / Admin)
+    const btnExportInternal = document.getElementById('btn-export-internal-list');
+    const btnExportInternalText = document.getElementById('btn-export-internal-text');
+    if (btnExportInternal) {
+        if (role === 'KhachHang') {
+            btnExportInternal.style.display = 'none';
+        } else {
+            btnExportInternal.style.display = 'inline-flex';
+            if (btnExportInternalText) {
+                const labelMap = {
+                    NhanVien: 'Xuất danh sách NV',
+                    QuanLySan: 'Xuất danh sách QLS',
+                    Admin: 'Xuất danh sách Admin'
+                };
+                btnExportInternalText.textContent = labelMap[role] || 'Xuất danh sách';
+            }
+        }
+    }
+
     currentCustomerSort = 'default';
     currentCustomerSpendFilter = 'All';
     currentCustomerMatchesFilter = 'All';
@@ -4705,6 +4731,8 @@ function filterAndRenderUsers() {
             filtered.sort((a, b) => Number(a.tong_so_tran || 0) - Number(b.tong_so_tran || 0));
         }
         latestFilteredCustomers = [...filtered];
+    } else {
+        latestFilteredInternalUsers = [...filtered];
     }
 
     const thead = document.getElementById('user-table-head');
@@ -14715,6 +14743,211 @@ window.exportCustomerDetailPDF = function() {
                 </div>
                 <div>
                     <strong>Xác nhận Ban Quản lý</strong><br>
+                    <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                </div>
+            </div>
+
+            <script>window.onload = function(){ setTimeout(() => window.print(), 350); };<\/script>
+        </body>
+        </html>
+    `);
+    printWin.document.close();
+};
+
+// ======================================================
+// XUẤT PDF 7: XUẤT DANH SÁCH TÀI KHOẢN NỘI BỘ (NHÂN VIÊN / QUẢN LÝ SÂN / ADMIN)
+// ======================================================
+window.exportInternalUsersListPDF = function() {
+    const list = latestFilteredInternalUsers || [];
+    const role = currentRoleTab; // 'NhanVien' | 'QuanLySan' | 'Admin'
+
+    const roleMetaMap = {
+        NhanVien: {
+            title: 'BÁO CÁO DANH SÁCH NHÂN VIÊN',
+            shortName: 'Nhân viên',
+            showBank: true,
+            showCluster: true
+        },
+        QuanLySan: {
+            title: 'BÁO CÁO DANH SÁCH QUẢN LÝ SÂN',
+            shortName: 'Quản lý sân',
+            showBank: true,
+            showCluster: true
+        },
+        Admin: {
+            title: 'BÁO CÁO DANH SÁCH QUẢN TRỊ VIÊN (ADMIN)',
+            shortName: 'Admin',
+            showBank: false,
+            showCluster: false
+        }
+    };
+
+    const meta = roleMetaMap[role] || {
+        title: 'BÁO CÁO DANH SÁCH TÀI KHOẢN NỘI BỘ',
+        shortName: 'Tài khoản nội bộ',
+        showBank: true,
+        showCluster: true
+    };
+
+    if (list.length === 0) {
+        return showSystemModal('Không có dữ liệu', `Không có ${meta.shortName.toLowerCase()} nào khớp với bộ lọc hiện tại để xuất!`, 'error');
+    }
+
+    const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
+    const isAdmin = currentUser.VaiTro === 'Admin';
+    const exportedAt = new Date().toLocaleString('vi-VN');
+
+    // Xác định phạm vi cơ sở hiển thị trên tiêu đề PDF
+    let scopeName = 'Toàn hệ thống DN Football';
+    let clusterFilterLabel = 'Tất cả Cơ sở';
+    if (!isAdmin) {
+        scopeName = currentUser.cum_san?.TenCumSan || window.currentClusterNameAdmin || 'Cụm sân trực thuộc';
+        clusterFilterLabel = scopeName;
+    } else if (meta.showCluster && currentUserCumSanFilter !== 'All') {
+        const selEl = document.getElementById('user-cumsan-filter');
+        clusterFilterLabel = selEl?.options[selEl.selectedIndex]?.text || `Cơ sở #${currentUserCumSanFilter}`;
+        scopeName = clusterFilterLabel;
+    }
+
+    const filterDesc = [
+        `Nhóm tài khoản: ${meta.shortName}`,
+        meta.showCluster ? `Cơ sở: ${clusterFilterLabel}` : 'Phạm vi: Toàn hệ thống',
+        userSearchTerm ? `Từ khóa: "${userSearchTerm}"` : ''
+    ].filter(Boolean).join(' • ');
+
+    const totalUsers = list.length;
+    const lockedCount = list.filter(u => u.TrangThaiKhoa).length;
+    const activeCount = totalUsers - lockedCount;
+    const hasVneidCount = list.filter(u => Boolean(u.Vneid)).length;
+    const hasBankCount = list.filter(u => Boolean(u.TenNganHang && u.STKNganHang)).length;
+
+    const rowsHtml = list.map((u, idx) => {
+        const maTK = u.MaNguoiDung || u.ID;
+        const coSoHtml = u.cum_san
+            ? `<strong>${u.cum_san.TenCumSan}</strong>${u.cum_san.DiaChi ? `<br><span style="font-size:10.5px; color:#64748b;">${u.cum_san.DiaChi}</span>` : ''}`
+            : `<span style="color:#64748b;">Toàn hệ thống</span>`;
+
+        const bankHtml = (u.TenNganHang && u.STKNganHang)
+            ? `<strong>${u.TenNganHang}</strong> - <span style="font-family:monospace;">${u.STKNganHang}</span>${u.TenTaiKhoan ? `<br><span style="font-size:10.5px; color:#64748b;">${u.TenTaiKhoan}</span>` : ''}`
+            : `<span style="color:#94a3b8; font-style:italic;">Chưa cập nhật</span>`;
+
+        const statusHtml = u.TrangThaiKhoa
+            ? `<span style="color:#dc2626; font-weight:700; white-space:nowrap;">Bị khóa</span>`
+            : `<span style="color:#047857; font-weight:700; white-space:nowrap;">Hoạt động</span>`;
+
+        return `
+            <tr>
+                <td style="text-align:center;">${idx + 1}</td>
+                <td style="text-align:center; font-family:monospace; font-weight:700; white-space:nowrap;">${maTK}</td>
+                <td><strong>${u.HoTen}</strong></td>
+                <td style="white-space:nowrap;">
+                    ${u.SoDienThoai || '--'}
+                    ${u.Email ? `<br><span style="font-size:10.5px; color:#64748b;">${u.Email}</span>` : ''}
+                </td>
+                <td style="text-align:center; font-family:monospace;">${u.Vneid || '--'}</td>
+                ${meta.showCluster ? `<td>${coSoHtml}</td>` : ''}
+                ${meta.showBank ? `<td>${bankHtml}</td>` : ''}
+                <td style="text-align:center;">${statusHtml}</td>
+            </tr>
+        `;
+    }).join('');
+
+    const printWin = window.open('', '_blank', 'width=1100,height=780');
+    if (!printWin) return showSystemModal('Cảnh báo', 'Vui lòng cho phép mở cửa sổ Pop-up để in / lưu PDF!', 'error');
+
+    printWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="vi">
+        <head>
+            <meta charset="UTF-8">
+            <title>${meta.title} - DN Football</title>
+            <style>
+                @page { size: A4 landscape; margin: 11mm; }
+                body { font-family: Arial, sans-serif; color: #0f172a; margin: 16px; font-size: 12px; line-height: 1.4; }
+                .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2.5px solid #0b5d3b; padding-bottom: 10px; margin-bottom: 14px; }
+                .brand { font-size: 15px; font-weight: 800; color: #0b5d3b; text-transform: uppercase; }
+                .title { font-size: 17.5px; font-weight: 800; text-align: right; text-transform: uppercase; }
+                .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 20px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 9px 14px; margin-bottom: 14px; }
+                .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+                .kpi { border: 1px solid #cbd5e1; border-left: 4px solid #0b5d3b; border-radius: 6px; padding: 9px 12px; background: #fff; }
+                .kpi-lbl { font-size: 10.5px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+                .kpi-val { font-size: 15.5px; font-weight: 800; margin-top: 3px; }
+                .kpi-sub { font-size: 10.5px; color: #475569; margin-top: 2px; }
+                table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 11.5px; }
+                th, td { border: 1px solid #cbd5e1; padding: 6px 7px; vertical-align: middle; }
+                th { background: #f1f5f9; font-weight: 700; color: #0f172a; }
+                .sign-row { display: flex; justify-content: flex-end; gap: 70px; margin-top: 24px; padding-right: 20px; text-align: center; page-break-inside: avoid; }
+                .sign-row > div { min-width: 210px; }
+                @media print { body { margin: 0; } }
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <div>
+                    <div class="brand">HỆ THỐNG SÂN BÓNG ĐÁ DN FOOTBALL</div>
+                    <div style="margin-top:3px; color:#334155;">Phạm vi: <strong>${scopeName}</strong></div>
+                </div>
+                <div>
+                    <div class="title">${meta.title}</div>
+                    <div style="text-align:right; color:#64748b; font-size:11px; margin-top:3px;">Ngày xuất: ${exportedAt}</div>
+                </div>
+            </div>
+
+            <div class="meta">
+                <div><strong>Người xuất báo cáo:</strong> ${currentUser.HoTen || 'Quản trị viên'} (${isAdmin ? 'Admin hệ thống' : 'Quản lý cụm sân'})</div>
+                <div><strong>Tổng số khớp lọc:</strong> ${totalUsers} tài khoản (${activeCount} hoạt động • ${lockedCount} bị khóa)</div>
+                <div style="grid-column: 1 / -1;"><strong>Bộ lọc đang áp dụng:</strong> ${filterDesc}</div>
+            </div>
+
+            <div class="kpi-grid">
+                <div class="kpi">
+                    <div class="kpi-lbl">Tổng ${meta.shortName}</div>
+                    <div class="kpi-val" style="color:#0f172a;">${totalUsers} tài khoản</div>
+                    <div class="kpi-sub">Theo đúng bộ lọc hiện tại</div>
+                </div>
+                <div class="kpi" style="border-left-color:#16a34a; background:#f0fdf4;">
+                    <div class="kpi-lbl" style="color:#166534;">Đang hoạt động</div>
+                    <div class="kpi-val" style="color:#047857;">${activeCount} tài khoản</div>
+                    <div class="kpi-sub">Bị khóa: ${lockedCount} tài khoản</div>
+                </div>
+                <div class="kpi" style="border-left-color:#2563eb;">
+                    <div class="kpi-lbl">Đã cập nhật VNeID</div>
+                    <div class="kpi-val" style="color:#1d4ed8;">${hasVneidCount} / ${totalUsers}</div>
+                    <div class="kpi-sub">Thông tin định danh cá nhân</div>
+                </div>
+                <div class="kpi" style="border-left-color:#d97706;">
+                    <div class="kpi-lbl">${meta.showBank ? 'Đã có TK Ngân hàng' : 'Tỷ lệ hoạt động'}</div>
+                    <div class="kpi-val" style="color:#b45309;">${meta.showBank ? `${hasBankCount} / ${totalUsers}` : `${totalUsers > 0 ? Math.round((activeCount / totalUsers) * 100) : 0}%`}</div>
+                    <div class="kpi-sub">${meta.showBank ? 'Phục vụ chi trả lương' : 'Trên tổng số tài khoản lọc'}</div>
+                </div>
+            </div>
+
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:36px; text-align:center;">STT</th>
+                        <th style="width:76px; text-align:center;">Mã TK</th>
+                        <th style="text-align:left;">Họ và tên</th>
+                        <th style="text-align:left;">Liên hệ (SĐT / Email)</th>
+                        <th style="width:105px; text-align:center;">Số VNeID</th>
+                        ${meta.showCluster ? `<th style="text-align:left;">Cơ sở trực thuộc</th>` : ''}
+                        ${meta.showBank ? `<th style="text-align:left;">Tài khoản ngân hàng</th>` : ''}
+                        <th style="width:82px; text-align:center;">Trạng thái</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rowsHtml}
+                </tbody>
+            </table>
+
+            <div class="sign-row">
+                <div>
+                    <strong>Người lập báo cáo</strong><br>
+                    <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
+                    <div style="margin-top:48px; font-weight:700;">${currentUser.HoTen || ''}</div>
+                </div>
+                <div>
+                    <strong>Xác nhận Ban Quản Lý</strong><br>
                     <em style="font-size:11px; color:#64748b;">(Ký, ghi rõ họ tên)</em>
                 </div>
             </div>
