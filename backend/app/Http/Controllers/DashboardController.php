@@ -556,6 +556,286 @@ class DashboardController extends Controller
             });
         }
 
+        // 10. THỐNG KÊ HIỆU SUẤT CÁC KHUNG GIỜ (ADMIN & QUẢN LÝ SÂN)
+        $slotMonthYear = $request->input('slot_month', $today->format('m-Y'));
+        $sParts = explode('-', $slotMonthYear);
+        $slotMonth = isset($sParts[0]) ? (int) $sParts[0] : $today->month;
+        $slotYear  = isset($sParts[1]) ? (int) $sParts[1] : $today->year;
+        $daysInSlotMonth = Carbon::createFromDate($slotYear, $slotMonth, 1)->daysInMonth;
+
+        // Quản lý sân bị khóa cứng theo cụm sân của mình; Admin lọc tự do
+        $slotCumSan = $isQuanLy ? $userDangNhap->MaCumSan : $request->input('slot_cum_san', 'all');
+
+        // Tên cơ sở hiển thị (phục vụ hiển thị & xuất báo cáo)
+        $tenCoSoSlot = 'Tất cả Cụm Sân (Toàn hệ thống)';
+        $cumSanObjSlot = null;
+        if ($slotCumSan !== 'all') {
+            $cumSanObjSlot = \App\Models\CumSan::find($slotCumSan);
+            $tenCoSoSlot = $cumSanObjSlot ? $cumSanObjSlot->TenCumSan : ('Cụm sân #' . $slotCumSan);
+        }
+
+        // Đếm số sân con đang hoạt động thuộc phạm vi lọc để tính Tỷ lệ lấp đầy (%)
+        $querySanHoatDong = \App\Models\SanBong::where('TrangThai', 'HoatDong');
+        if ($slotCumSan !== 'all') {
+            $querySanHoatDong->where('MaCumSan', $slotCumSan);
+        }
+        $soSanHoatDong = $querySanHoatDong->count();
+        $tongSlotLyThuyetMoiKhungGio = $soSanHoatDong * $daysInSlotMonth;
+
+        // Lấy danh sách khung giờ (nếu lọc 1 cụm sân cụ thể thì lọc theo giờ mở/đóng cửa của cụm sân đó)
+        $allKhungGios = \App\Models\KhungGio::orderBy('GioBatDau', 'asc')->get();
+        if ($cumSanObjSlot && $cumSanObjSlot->GioMoCua && $cumSanObjSlot->GioDongCua) {
+            $toMins = function ($t, $isEnd = false) {
+                $parts = explode(':', substr((string) $t, 0, 5));
+                $mins = ((int) ($parts[0] ?? 0)) * 60 + ((int) ($parts[1] ?? 0));
+                return ($isEnd && $mins === 0) ? 1440 : $mins;
+            };
+            $openMins  = $toMins($cumSanObjSlot->GioMoCua, false);
+            $closeMins = $toMins($cumSanObjSlot->GioDongCua, true);
+
+            $allKhungGios = $allKhungGios->filter(function ($kg) use ($toMins, $openMins, $closeMins) {
+                $s = $toMins($kg->GioBatDau, false);
+                $e = $toMins($kg->GioKetThuc, true);
+                return $s >= $openMins && $e <= $closeMins && $s < $e;
+            })->values();
+        }
+
+        // Khởi tạo map thống kê cho từng khung giờ
+        $timeSlotMap = [];
+        foreach ($allKhungGios as $kg) {
+            $timeSlotMap[$kg->MaKhungGio] = [
+                'ma_khung_gio'  => $kg->MaKhungGio,
+                'khung_gio'     => substr($kg->GioBatDau, 0, 5) . ' - ' . substr($kg->GioKetThuc, 0, 5),
+                'gio_bat_dau'   => substr($kg->GioBatDau, 0, 5),
+                'gio_ket_thuc'  => substr($kg->GioKetThuc, 0, 5),
+                'tong_luot_dat' => 0, // HoanThanh + DaCoc + KhongDen
+                'so_hoan_thanh' => 0,
+                'so_da_coc'     => 0,
+                'so_khong_den'  => 0,
+                'so_da_huy'     => 0,
+                'ty_le_lap_day' => 0,
+                'doanh_thu'     => 0,
+            ];
+        }
+
+        // Truy vấn toàn bộ đặt sân trong tháng/năm thuộc phạm vi lọc
+        $queryDatSanSlot = DatSan::with(['hoaDonDatSan.datSans', 'khungGio'])
+            ->whereYear('NgayDa', $slotYear)
+            ->whereMonth('NgayDa', $slotMonth);
+
+        if ($slotCumSan !== 'all') {
+            $queryDatSanSlot->whereHas('sanBong', function ($q) use ($slotCumSan) {
+                $q->where('MaCumSan', $slotCumSan);
+            });
+        }
+
+        foreach ($queryDatSanSlot->get() as $ds) {
+            $maKG = $ds->MaKhungGio;
+            if (!$maKG) continue;
+
+            // Đề phòng trường hợp có lịch đặt thuộc khung giờ ngoài giờ mở cửa hiện tại
+            if (!isset($timeSlotMap[$maKG]) && $ds->khungGio) {
+                $timeSlotMap[$maKG] = [
+                    'ma_khung_gio'  => $maKG,
+                    'khung_gio'     => substr($ds->khungGio->GioBatDau, 0, 5) . ' - ' . substr($ds->khungGio->GioKetThuc, 0, 5),
+                    'gio_bat_dau'   => substr($ds->khungGio->GioBatDau, 0, 5),
+                    'gio_ket_thuc'  => substr($ds->khungGio->GioKetThuc, 0, 5),
+                    'tong_luot_dat' => 0,
+                    'so_hoan_thanh' => 0,
+                    'so_da_coc'     => 0,
+                    'so_khong_den'  => 0,
+                    'so_da_huy'     => 0,
+                    'ty_le_lap_day' => 0,
+                    'doanh_thu'     => 0,
+                ];
+            }
+
+            if (!isset($timeSlotMap[$maKG])) continue;
+
+            if ($ds->TrangThai === 'HoanThanh') {
+                $timeSlotMap[$maKG]['so_hoan_thanh']++;
+                $timeSlotMap[$maKG]['tong_luot_dat']++;
+                $timeSlotMap[$maKG]['doanh_thu'] += self::tinhDoanhThuThucTeDatSan($ds);
+            } elseif ($ds->TrangThai === 'KhongDen') {
+                $timeSlotMap[$maKG]['so_khong_den']++;
+                $timeSlotMap[$maKG]['tong_luot_dat']++;
+                $timeSlotMap[$maKG]['doanh_thu'] += self::tinhDoanhThuThucTeDatSan($ds);
+            } elseif ($ds->TrangThai === 'DaCoc') {
+                $timeSlotMap[$maKG]['so_da_coc']++;
+                $timeSlotMap[$maKG]['tong_luot_dat']++;
+            } elseif ($ds->TrangThai === 'DaHuy') {
+                $timeSlotMap[$maKG]['so_da_huy']++;
+            }
+        }
+
+        // Tính tỷ lệ lấp đầy và tìm khung giờ cao điểm nhất / doanh thu cao nhất
+        $timeSlotList = array_values($timeSlotMap);
+        usort($timeSlotList, fn($a, $b) => strcmp($a['gio_bat_dau'], $b['gio_bat_dau']));
+
+        $tongLuotDatAll = 0;
+        $tongDoanhThuSlotAll = 0;
+        $khungGioDongNhat = null;
+        $khungGioDoanhThuCaoNhat = null;
+
+        foreach ($timeSlotList as &$slotItem) {
+            if ($tongSlotLyThuyetMoiKhungGio > 0) {
+                $slotItem['ty_le_lap_day'] = min(100, round(($slotItem['tong_luot_dat'] / $tongSlotLyThuyetMoiKhungGio) * 100, 1));
+            }
+            $tongLuotDatAll += $slotItem['tong_luot_dat'];
+            $tongDoanhThuSlotAll += $slotItem['doanh_thu'];
+
+            if ($slotItem['tong_luot_dat'] > 0) {
+                if (!$khungGioDongNhat || $slotItem['tong_luot_dat'] > $khungGioDongNhat['tong_luot_dat']) {
+                    $khungGioDongNhat = $slotItem;
+                }
+            }
+            if ($slotItem['doanh_thu'] > 0) {
+                if (!$khungGioDoanhThuCaoNhat || $slotItem['doanh_thu'] > $khungGioDoanhThuCaoNhat['doanh_thu']) {
+                    $khungGioDoanhThuCaoNhat = $slotItem;
+                }
+            }
+        }
+        unset($slotItem);
+
+        // 11. THỐNG KÊ PHÂN KHÚC KHÁCH HÀNG (ADMIN & QUẢN LÝ SÂN)
+        $custMonthYear = $request->input('cust_month', $today->format('m-Y'));
+        $cParts = explode('-', $custMonthYear);
+        $custMonth = isset($cParts[0]) ? (int) $cParts[0] : $today->month;
+        $custYear  = isset($cParts[1]) ? (int) $cParts[1] : $today->year;
+
+        // Quản lý sân bị khóa cứng theo cụm sân của mình; Admin lọc tự do
+        $custCumSan = $isQuanLy ? $userDangNhap->MaCumSan : $request->input('cust_cum_san', 'all');
+
+        // Lấy tên cơ sở hiển thị (phục vụ Modal chi tiết & Xuất báo cáo)
+        $tenCoSoCust = 'Tất cả Cụm Sân (Toàn hệ thống)';
+        if ($custCumSan !== 'all') {
+            $cumSanObjCust = \App\Models\CumSan::find($custCumSan);
+            $tenCoSoCust = $cumSanObjCust ? $cumSanObjCust->TenCumSan : ('Cụm sân #' . $custCumSan);
+        }
+
+        $queryDatSanCust = DatSan::with(['hoaDonDatSan.datSans'])
+            ->whereYear('NgayDa', $custYear)
+            ->whereMonth('NgayDa', $custMonth)
+            ->whereIn('TrangThai', ['HoanThanh', 'DaCoc']);
+
+        if ($custCumSan !== 'all') {
+            $queryDatSanCust->whereHas('sanBong', function ($q) use ($custCumSan) {
+                $q->where('MaCumSan', $custCumSan);
+            });
+        }
+
+        // Gom số lượt đặt và doanh thu thực thu theo từng tài khoản khách hàng
+        $customerStats = [];
+        foreach ($queryDatSanCust->get() as $ds) {
+            $maKhach = $ds->MaNguoiDung ?? ($ds->hoaDonDatSan->MaNguoiDung ?? null);
+            if (!$maKhach) continue; // Bỏ qua khách vãng lai không có tài khoản
+
+            if (!isset($customerStats[$maKhach])) {
+                $customerStats[$maKhach] = [
+                    'ma_nguoi_dung'    => $maKhach,
+                    'so_luot'          => 0,
+                    'so_hoan_thanh'    => 0,
+                    'so_da_coc'        => 0,
+                    'doanh_thu'        => 0,
+                    'ngay_da_gan_nhat' => $ds->NgayDa,
+                ];
+            }
+
+            $customerStats[$maKhach]['so_luot']++;
+            if ($ds->TrangThai === 'HoanThanh') {
+                $customerStats[$maKhach]['so_hoan_thanh']++;
+                $customerStats[$maKhach]['doanh_thu'] += self::tinhDoanhThuThucTeDatSan($ds);
+            } elseif ($ds->TrangThai === 'DaCoc') {
+                $customerStats[$maKhach]['so_da_coc']++;
+            }
+
+            if ($ds->NgayDa > $customerStats[$maKhach]['ngay_da_gan_nhat']) {
+                $customerStats[$maKhach]['ngay_da_gan_nhat'] = $ds->NgayDa;
+            }
+        }
+
+        // Truy vấn thông tin chi tiết của các khách hàng phát sinh đặt sân trong tháng (1 câu query duy nhất)
+        $userProfiles = [];
+        if (!empty($customerStats)) {
+            $userProfiles = NguoiDung::whereIn('MaNguoiDung', array_keys($customerStats))
+                ->get(['MaNguoiDung', 'HoTen', 'SoDienThoai', 'Email'])
+                ->keyBy('MaNguoiDung');
+        }
+
+        // Phân loại thành 3 nhóm theo tần suất đặt sân trong tháng
+        $segments = [
+            'moi_le' => [
+                'key'       => 'moi_le',
+                'label'     => 'Khách mới / Đặt lẻ (1 lượt)',
+                'so_khach'  => 0,
+                'so_luot'   => 0,
+                'doanh_thu' => 0,
+                'customers' => [],
+            ],
+            'thuong_xuyen' => [
+                'key'       => 'thuong_xuyen',
+                'label'     => 'Khách thường xuyên (2 - 4 lượt)',
+                'so_khach'  => 0,
+                'so_luot'   => 0,
+                'doanh_thu' => 0,
+                'customers' => [],
+            ],
+            'vip' => [
+                'key'       => 'vip',
+                'label'     => 'Khách VIP / Sân quen (≥ 5 lượt)',
+                'so_khach'  => 0,
+                'so_luot'   => 0,
+                'doanh_thu' => 0,
+                'customers' => [],
+            ],
+        ];
+
+        foreach ($customerStats as $maKhach => $st) {
+            if ($st['so_luot'] >= 5) {
+                $key = 'vip';
+            } elseif ($st['so_luot'] >= 2) {
+                $key = 'thuong_xuyen';
+            } else {
+                $key = 'moi_le';
+            }
+
+            $profile = $userProfiles[$maKhach] ?? null;
+
+            $segments[$key]['so_khach']++;
+            $segments[$key]['so_luot']   += $st['so_luot'];
+            $segments[$key]['doanh_thu'] += $st['doanh_thu'];
+            $segments[$key]['customers'][] = [
+                'ma_nguoi_dung'    => $maKhach,
+                'ho_ten'           => $profile ? $profile->HoTen : ('Khách #' . $maKhach),
+                'so_dien_thoai'    => $profile ? $profile->SoDienThoai : '--',
+                'email'            => $profile ? ($profile->Email ?? '--') : '--',
+                'phan_khuc'        => $key,
+                'ten_phan_khuc'    => $segments[$key]['label'],
+                'so_luot'          => $st['so_luot'],
+                'so_hoan_thanh'    => $st['so_hoan_thanh'],
+                'so_da_coc'        => $st['so_da_coc'],
+                'doanh_thu'        => $st['doanh_thu'],
+                'ngay_da_gan_nhat' => $st['ngay_da_gan_nhat'],
+            ];
+        }
+
+        // Sắp xếp danh sách khách hàng trong từng phân khúc: ưu tiên số lượt giảm dần -> doanh thu giảm dần
+        foreach ($segments as &$seg) {
+            usort($seg['customers'], function ($a, $b) {
+                if ($b['so_luot'] != $a['so_luot']) {
+                    return $b['so_luot'] <=> $a['so_luot'];
+                }
+                return $b['doanh_thu'] <=> $a['doanh_thu'];
+            });
+        }
+        unset($seg);
+
+        $tongKhachTrongThang = count($customerStats);
+        $soKhachQuayLai = $segments['thuong_xuyen']['so_khach'] + $segments['vip']['so_khach'];
+        $tyLeQuayLai = $tongKhachTrongThang > 0
+            ? round(($soKhachQuayLai / $tongKhachTrongThang) * 100, 1)
+            : 0;
+
         return response()->json([
             'success' => true,
             'data' => [
@@ -572,6 +852,24 @@ class DashboardController extends Controller
                     'thang_nam'     => sprintf('%02d-%04d', $filterMonth, $filterYear),
                     'days_in_month' => $daysInMonth,
                     'list'          => array_values($thongKeNhanVien)
+                ],
+                'time_slot_performance'      => [
+                    'thang_nam'                 => sprintf('%02d-%04d', $slotMonth, $slotYear),
+                    'ten_co_so'                 => $tenCoSoSlot,
+                    'so_san_hoat_dong'          => $soSanHoatDong,
+                    'days_in_month'             => $daysInSlotMonth,
+                    'tong_luot_dat'             => $tongLuotDatAll,
+                    'tong_doanh_thu'            => $tongDoanhThuSlotAll,
+                    'khung_gio_dong_nhat'       => $khungGioDongNhat,
+                    'khung_gio_doanh_thu_nhat'  => $khungGioDoanhThuCaoNhat,
+                    'list'                      => $timeSlotList
+                ],
+                'customer_segmentation'      => [
+                    'thang_nam'       => sprintf('%02d-%04d', $custMonth, $custYear),
+                    'ten_co_so'       => $tenCoSoCust,
+                    'tong_khach'      => $tongKhachTrongThang,
+                    'ty_le_quay_lai'  => $tyLeQuayLai,
+                    'segments'        => $segments,
                 ]
             ]
         ]);

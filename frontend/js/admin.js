@@ -4531,7 +4531,7 @@ function renderQuanLyKhachHang() {
                         <!-- Render Header bằng JS -->
                     </thead>
                     <tbody id="user-table-body">
-                        <tr><td colspan="7" class="text-center" style="text-align: center;">Đang tải dữ liệu...</td></tr>
+                        <tr><td colspan="6" class="text-center" style="text-align: center;">Đang tải dữ liệu...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -4740,7 +4740,6 @@ function filterAndRenderUsers() {
         thead.innerHTML = `
             <tr>
                 <th>Khách hàng</th>
-                <th>Liên hệ</th>
                 <th style="text-align: center;">Định danh VNeID</th>
                 <th style="text-align: right;">Tổng chi tiêu / Số trận</th>
                 <th style="text-align: center;">Tỷ lệ Bùng sân</th>
@@ -4769,7 +4768,8 @@ function filterAndRenderUsers() {
 
     const tbody = document.getElementById('user-table-body');
     if (pageData.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted" style="padding: 40px; text-align: center;">Không tìm thấy dữ liệu.</td></tr>`;
+        const colSpanCount = currentRoleTab === 'KhachHang' ? 6 : 5;
+        tbody.innerHTML = `<tr><td colspan="${colSpanCount}" class="text-center text-muted" style="padding: 40px; text-align: center;">Không tìm thấy dữ liệu.</td></tr>`;
         document.getElementById('user-pagination').innerHTML = '';
         return;
     }
@@ -4804,10 +4804,6 @@ function filterAndRenderUsers() {
                                 <span style="font-size: 0.8rem; color: var(--text-muted);">Mã: ${u.MaNguoiDung || u.ID}</span>
                             </div>
                         </div>
-                    </td>
-                    <td style="white-space: nowrap;">
-                        <div style="white-space: nowrap;"><i class="fa-solid fa-phone" style="width: 16px; color: #94a3b8;"></i> ${u.SoDienThoai}</div>
-                        <div style="font-size: 0.85rem; color: var(--text-muted); white-space: nowrap;"><i class="fa-solid fa-envelope" style="width: 16px; color: #94a3b8;"></i> ${u.Email || 'Chưa cập nhật'}</div>
                     </td>
                     <td style="text-align: center;">
                         ${u.Vneid 
@@ -5182,7 +5178,7 @@ async function renderChiTietKhachHang(id) {
                 <div style="display: flex; gap: 20px; border-bottom: 1px solid var(--border);">
                     <button class="nav-tab active" onclick="switchKhachHangTab('tab-ls-datsan', this)" style="margin-left: 20px; padding: 12px 0; border: none; background: transparent; font-weight: 600; cursor: pointer; border-bottom: 2px solid var(--primary); color: var(--primary);">Lịch sử Đặt sân</button>
 
-                    <div id="kh-filter-container" style="display: flex; justify-content: flex-end; align-items: center; margin-left: auto; margin-right: 20px;">
+                    <div id="kh-filter-container" style="display: flex; justify-content: flex-end; align-items: center; margin-left: auto;">
                         <select class="form-control" style="width: 200px;" onchange="filterKHDatsan(this.value)">
                             <option value="All">Tất cả trạng thái</option>
                             <option value="DaCoc">Đã cọc</option>
@@ -5455,6 +5451,13 @@ let dashboardStaffCumSan = 'all';
 let dashboardClusterMonth = '';
 let latestStaffPerformanceData = null;
 let latestClusterComparisonData = [];
+let dashboardSlotMonth = '';
+let dashboardSlotCumSan = 'all';
+let latestTimeSlotPerformanceData = null;
+let dashboardCustMonth = '';
+let dashboardCustCumSan = 'all';
+let customerSegmentChartInstance = null;
+let latestCustomerSegmentationData = null;
 
 async function renderTongQuan() {
     const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user'));
@@ -5476,6 +5479,10 @@ async function renderTongQuan() {
     dashboardFilterTo = todayYmd;
     dashboardStaffMonth = `${curMonth}-${curYear}`;
     dashboardClusterMonth = `${curMonth}-${curYear}`;
+    dashboardSlotCumSan = 'all';
+    dashboardSlotMonth = `${curMonth}-${curYear}`;
+    dashboardCustCumSan = 'all';
+    dashboardCustMonth = `${curMonth}-${curYear}`;
 
     // Tạo danh sách Tháng/Năm cho bộ lọc hiệu suất nhân viên
     let staffMonthOptions = '';
@@ -5504,6 +5511,8 @@ async function renderTongQuan() {
     
     let selectCumSanHtml = '';
     let selectStaffCumSanHtml = '';
+    let selectSlotCumSanHtml = '';
+    let selectCustCumSanHtml = '';
     
     // CHỈ RENDER DROPDOWN CỤM SÂN NẾU LÀ ADMIN
     if (currentUser.VaiTro === 'Admin') {
@@ -5522,6 +5531,20 @@ async function renderTongQuan() {
             // Đổi lọc cụm sân ở Bảng nhân viên -> truyền 'staff'
             selectStaffCumSanHtml = `
                 <select id="dashboard-staff-cumsan-select" class="form-control" style="width: 200px;" onchange="dashboardStaffCumSan=this.value; updateDashboardStats('staff')">
+                    <option value="all">Tất cả Cụm Sân</option>
+                    ${optHtml}
+                </select>`;
+
+            // Đổi lọc cụm sân ở Bảng hiệu suất khung giờ -> truyền 'timeslot'
+            selectSlotCumSanHtml = `
+                <select id="dashboard-slot-cumsan-select" class="form-control" style="width: 210px; height: 38px; padding-top: 0; padding-bottom: 0;" onchange="dashboardSlotCumSan=this.value; updateDashboardStats('timeslot')">
+                    <option value="all">Tất cả Cụm Sân</option>
+                    ${optHtml}
+                </select>`;
+                
+            // Đổi lọc cụm sân ở Bảng phân khúc khách hàng -> truyền 'customer'
+            selectCustCumSanHtml = `
+                <select id="dashboard-cust-cumsan-select" class="form-control" style="width: 210px; height: 38px; padding-top: 0; padding-bottom: 0;" onchange="dashboardCustCumSan=this.value; updateDashboardStats('customer')">
                     <option value="all">Tất cả Cụm Sân</option>
                     ${optHtml}
                 </select>`;
@@ -5687,6 +5710,91 @@ async function renderTongQuan() {
             </div>
         </div>
         ` : ''}
+
+        <!-- BẢNG THỐNG KÊ HIỆU SUẤT CÁC KHUNG GIỜ (ADMIN & QUẢN LÝ SÂN) -->
+        <div class="panel" style="margin-top: 24px; border-top: 4px solid #f59e0b;">
+            <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+                <div>
+                    <div style="font-size: 1.08rem; font-weight: 700; color: #0f172a;">
+                        <i class="fa-regular fa-clock" style="color: #f59e0b; margin-right: 6px;"></i>
+                        Thống kê Hiệu suất theo Khung giờ
+                    </div>
+                    <div style="font-size: 0.82rem; color: #64748b; font-weight: normal; margin-top: 3px;">
+                        Phân tích lượng đặt sân, tỷ lệ lấp đầy và doanh thu thực thu của từng khung giờ trong tháng.
+                    </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    ${selectSlotCumSanHtml}
+                    <select id="dashboard-slot-month-select" class="form-control" style="width: 165px; height: 38px; border-radius: 8px; font-weight: 700; padding-top: 0; padding-bottom: 0; color: #b45309; border-color: #fcd34d; background: #fffbeb; cursor: pointer;" onchange="dashboardSlotMonth=this.value; updateDashboardStats('timeslot')">
+                        ${staffMonthOptions}
+                    </select>
+                    <button type="button" class="btn-outline-sm" style="height: 38px; padding: 0 14px; background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" onclick="exportTimeSlotPerformancePDF()">
+                        <i class="fa-solid fa-file-pdf"></i> Xuất thống kê
+                    </button>
+                </div>
+            </div>
+
+            <!-- Thanh tóm tắt nhanh (Giờ vàng, Doanh thu cao nhất, Tổng lượt, Tổng thu) -->
+            <div id="timeslot-summary-bar" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; padding: 14px 20px; background: #f8fafc; border-bottom: 1px solid #e2e8f0;">
+            </div>
+
+            <div class="table-responsive" style="max-height: 460px; overflow-x: auto; overflow-y: auto;">
+                <table class="admin-table" style="margin: 0; min-width: 820px; position: relative;">
+                    <thead style="background: #f8fafc; position: sticky; top: 0; z-index: 5;">
+                        <tr>
+                            <th style="white-space: nowrap;">Khung giờ</th>
+                            <th style="text-align: center; white-space: nowrap;">Tổng lượt đặt</th>
+                            <th style="text-align: center; white-space: nowrap;">Hoàn thành / Đã cọc</th>
+                            <th style="text-align: center; white-space: nowrap;">Không đến / Đã hủy</th>
+                            <th style="min-width: 190px; white-space: nowrap;">Tỷ lệ lấp đầy</th>
+                            <th style="text-align: right; white-space: nowrap;">Doanh thu thực thu</th>
+                        </tr>
+                    </thead>
+                    <tbody id="timeslot-perf-tbody">
+                        <tr><td colspan="6" style="text-align: center; padding: 30px;">Đang tải dữ liệu hiệu suất khung giờ...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- BIỂU ĐỒ PHÂN KHÚC KHÁCH HÀNG (ADMIN & QUẢN LÝ SÂN) -->
+        <div class="panel" style="margin-top: 24px; border-top: 4px solid #8b5cf6;">
+            <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+                <div>
+                    <div style="font-size: 1.08rem; font-weight: 700; color: #0f172a;">
+                        <i class="fa-solid fa-users-viewfinder" style="color: #8b5cf6; margin-right: 6px;"></i>
+                        Phân khúc Khách hàng theo Tần suất Đặt sân
+                    </div>
+                    <div style="font-size: 0.82rem; color: #64748b; font-weight: normal; margin-top: 3px;">
+                        Phân loại nhóm khách mới, khách thường xuyên và khách VIP phát sinh đặt sân trong tháng.
+                    </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    ${selectCustCumSanHtml}
+                    <select id="dashboard-cust-month-select" class="form-control" style="width: 165px; height: 38px; border-radius: 8px; font-weight: 700; padding-top: 0; padding-bottom: 0; color: #6d28d9; border-color: #c4b5fd; background: #f5f3ff; cursor: pointer;" onchange="dashboardCustMonth=this.value; updateDashboardStats('customer')">
+                        ${staffMonthOptions}
+                    </select>
+                    <button type="button" class="btn-outline-sm" style="height: 38px; padding: 0 14px; background: #f5f3ff; color: #6d28d9; border-color: #c4b5fd; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" onclick="openCustomerSegmentDetailModal('all')">
+                        <i class="fa-solid fa-users"></i> Chi tiết KH
+                    </button>
+                    <button type="button" class="btn-outline-sm" style="height: 38px; padding: 0 14px; background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;" onclick="exportCustomerSegmentationPDF()">
+                        <i class="fa-solid fa-file-pdf"></i> Xuất thống kê
+                    </button>
+                </div>
+            </div>
+
+            <div style="padding: 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; align-items: center;">
+                <!-- Cột trái: Biểu đồ Doughnut -->
+                <div style="position: relative; height: 260px; max-width: 340px; width: 100%; margin: 0 auto;">
+                    <canvas id="customer-segment-chart"></canvas>
+                </div>
+
+                <!-- Cột phải: Bảng chi tiết từng phân khúc -->
+                <div id="customer-segment-breakdown" style="display: flex; flex-direction: column; gap: 12px;">
+                    <div style="text-align: center; color: #64748b; padding: 20px;">Đang tải dữ liệu phân khúc khách hàng...</div>
+                </div>
+            </div>
+        </div>
     `;
 
     // Khởi tạo Chart mặc định rỗng
@@ -5780,11 +5888,17 @@ async function updateDashboardStats(scope = 'all') {
         staffTbody.style.transition = 'opacity 0.15s ease';
     }
 
+    const slotTbody = document.getElementById('timeslot-perf-tbody');
+    if (scope === 'timeslot' && slotTbody) {
+        slotTbody.style.opacity = '0.4';
+        slotTbody.style.transition = 'opacity 0.15s ease';
+    }
+
     try {
         const customRangeQuery = dashboardFilterTime === 'tuy_chon'
             ? `&tu_ngay=${encodeURIComponent(dashboardFilterFrom)}&den_ngay=${encodeURIComponent(dashboardFilterTo)}`
             : '';
-        const url = `${API_BASE_URL}/admin/thong-ke?id_cum_san=${dashboardFilterCumSan}&time_filter=${dashboardFilterTime}${customRangeQuery}&staff_month=${dashboardStaffMonth}&staff_cum_san=${dashboardStaffCumSan}&cluster_month=${dashboardClusterMonth}`;
+        const url = `${API_BASE_URL}/admin/thong-ke?id_cum_san=${dashboardFilterCumSan}&time_filter=${dashboardFilterTime}${customRangeQuery}&staff_month=${dashboardStaffMonth}&staff_cum_san=${dashboardStaffCumSan}&cluster_month=${dashboardClusterMonth}&slot_month=${dashboardSlotMonth}&slot_cum_san=${dashboardSlotCumSan}&cust_month=${dashboardCustMonth}&cust_cum_san=${dashboardCustCumSan}`;
         const response = await fetch(url);
         const res = await response.json();
 
@@ -6005,6 +6119,226 @@ async function updateDashboardStats(scope = 'all') {
             }
         }
 
+        // =========================================================
+        // VÙNG 4: CẬP NHẬT BẢNG HIỆU SUẤT CÁC KHUNG GIỜ (scope === 'all' hoặc 'timeslot')
+        // =========================================================
+        if (scope === 'all' || scope === 'timeslot') {
+            const tsData = data.time_slot_performance;
+            latestTimeSlotPerformanceData = tsData || null;
+
+            const tsTbody = document.getElementById('timeslot-perf-tbody');
+            const tsSummaryBar = document.getElementById('timeslot-summary-bar');
+
+            if (tsTbody) {
+                tsTbody.style.opacity = '1';
+            }
+
+            if (tsData && tsTbody) {
+                const list = tsData.list || [];
+                const peakBooking = tsData.khung_gio_dong_nhat;
+                const peakRev = tsData.khung_gio_doanh_thu_nhat;
+
+                // Render 4 ô tóm tắt nhanh
+                if (tsSummaryBar) {
+                    tsSummaryBar.innerHTML = `
+                        <div style="background: #fff; border: 1px solid #e2e8f0; border-left: 3px solid #f59e0b; border-radius: 8px; padding: 10px 14px;">
+                            <div style="font-size: 0.76rem; color: #64748b; font-weight: 600;">Khung giờ đông khách nhất</div>
+                            <div style="font-size: 1rem; font-weight: 800; color: #b45309; margin-top: 3px;">
+                                ${peakBooking ? `${peakBooking.khung_gio} <span style="font-size:0.8rem; font-weight:600; color:#64748b;">(${peakBooking.tong_luot_dat} lượt)</span>` : 'Chưa có dữ liệu'}
+                            </div>
+                        </div>
+                        <div style="background: #fff; border: 1px solid #e2e8f0; border-left: 3px solid #10b981; border-radius: 8px; padding: 10px 14px;">
+                            <div style="font-size: 0.76rem; color: #64748b; font-weight: 600;">Khung giờ doanh thu cao nhất</div>
+                            <div style="font-size: 1rem; font-weight: 800; color: #047857; margin-top: 3px;">
+                                ${peakRev ? `${peakRev.khung_gio} <span style="font-size:0.8rem; font-weight:600; color:#64748b;">(${Number(peakRev.doanh_thu).toLocaleString('vi-VN')}đ)</span>` : 'Chưa có dữ liệu'}
+                            </div>
+                        </div>
+                        <div style="background: #fff; border: 1px solid #e2e8f0; border-left: 3px solid #2563eb; border-radius: 8px; padding: 10px 14px;">
+                            <div style="font-size: 0.76rem; color: #64748b; font-weight: 600;">Tổng lượt đặt trong tháng</div>
+                            <div style="font-size: 1rem; font-weight: 800; color: #1d4ed8; margin-top: 3px;">
+                                ${Number(tsData.tong_luot_dat || 0).toLocaleString('vi-VN')} lượt
+                                <span style="font-size: 0.76rem; color: #64748b; font-weight: 500;">(${tsData.so_san_hoat_dong || 0} sân HĐ)</span>
+                            </div>
+                        </div>
+                        <div style="background: #fff; border: 1px solid #e2e8f0; border-left: 3px solid #16a34a; border-radius: 8px; padding: 10px 14px;">
+                            <div style="font-size: 0.76rem; color: #64748b; font-weight: 600;">Tổng doanh thu thực thu</div>
+                            <div style="font-size: 1rem; font-weight: 800; color: #15803d; margin-top: 3px;">
+                                ${Number(tsData.tong_doanh_thu || 0).toLocaleString('vi-VN')}đ
+                            </div>
+                        </div>
+                    `;
+                }
+
+                // Render các dòng khung giờ
+                if (list.length === 0) {
+                    tsTbody.innerHTML = `<tr><td colspan="6" style="text-align: center; padding: 30px; color: #64748b;">Không có dữ liệu khung giờ cho phạm vi lọc này.</td></tr>`;
+                } else {
+                    tsTbody.innerHTML = list.map(slot => {
+                        const isPeak = peakBooking && peakBooking.ma_khung_gio === slot.ma_khung_gio && slot.tong_luot_dat > 0;
+                        const rate = Number(slot.ty_le_lap_day || 0);
+                        const barColor = rate >= 60 ? '#16a34a' : (rate >= 30 ? '#f59e0b' : '#94a3b8');
+
+                        const peakBadge = isPeak
+                            ? `<span style="margin-left: 8px; background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; padding: 2px 7px; border-radius: 999px; font-size: 0.72rem; font-weight: 700;"><i class="fa-solid fa-fire"></i> Cao điểm</span>`
+                            : '';
+
+                        return `
+                            <tr style="${isPeak ? 'background: #fffbeb;' : ''}">
+                                <td style="white-space: nowrap;">
+                                    <strong style="color: #0f172a; font-family: monospace; font-size: 0.94rem;">${slot.khung_gio}</strong>
+                                    ${peakBadge}
+                                </td>
+                                <td style="text-align: center; white-space: nowrap;">
+                                    <strong style="color: #1d4ed8; font-size: 0.96rem;">${slot.tong_luot_dat}</strong> <span style="font-size: 0.8rem; color: #64748b;">lượt</span>
+                                </td>
+                                <td style="text-align: center; white-space: nowrap;">
+                                    <span style="color: #047857; font-weight: 700;">${slot.so_hoan_thanh} HT</span>
+                                    <span style="color: #cbd5e1; margin: 0 4px;">/</span>
+                                    <span style="color: #b45309; font-weight: 600;">${slot.so_da_coc} Cọc</span>
+                                </td>
+                                <td style="text-align: center; white-space: nowrap;">
+                                    <span style="color: ${slot.so_khong_den > 0 ? '#dc2626' : '#64748b'}; font-weight: 600;">${slot.so_khong_den} KĐ</span>
+                                    <span style="color: #cbd5e1; margin: 0 4px;">/</span>
+                                    <span style="color: #64748b;">${slot.so_da_huy} Hủy</span>
+                                </td>
+                                <td>
+                                    <div style="display: flex; align-items: center; gap: 10px;">
+                                        <div style="flex: 1; height: 8px; background: #e2e8f0; border-radius: 999px; overflow: hidden;">
+                                            <div style="width: ${rate}%; height: 100%; background: ${barColor}; border-radius: 999px; transition: width 0.3s ease;"></div>
+                                        </div>
+                                        <span style="font-weight: 700; font-size: 0.84rem; color: #334155; min-width: 44px; text-align: right;">${rate}%</span>
+                                    </div>
+                                </td>
+                                <td style="text-align: right; white-space: nowrap;">
+                                    <strong style="color: ${slot.doanh_thu > 0 ? '#047857' : '#94a3b8'}; font-size: 0.95rem;">
+                                        ${Number(slot.doanh_thu || 0).toLocaleString('vi-VN')}đ
+                                    </strong>
+                                </td>
+                            </tr>
+                        `;
+                    }).join('');
+                }
+            }
+        }
+
+        // =========================================================
+        // VÙNG 5: CẬP NHẬT BIỂU ĐỒ PHÂN KHÚC KHÁCH HÀNG (scope === 'all' hoặc 'customer')
+        // =========================================================
+        if (scope === 'all' || scope === 'customer') {
+            const custData = data.customer_segmentation;
+            latestCustomerSegmentationData = custData || null;
+            const breakdownEl = document.getElementById('customer-segment-breakdown');
+            const canvasEl = document.getElementById('customer-segment-chart');
+
+            if (custData && breakdownEl && canvasEl) {
+                const seg = custData.segments || {};
+                const moiLe = seg.moi_le || { so_khach: 0, so_luot: 0, doanh_thu: 0 };
+                const thuongXuyen = seg.thuong_xuyen || { so_khach: 0, so_luot: 0, doanh_thu: 0 };
+                const vip = seg.vip || { so_khach: 0, so_luot: 0, doanh_thu: 0 };
+                const tongKhach = Number(custData.tong_khach || 0);
+
+                // Hủy biểu đồ cũ trước khi vẽ lại
+                if (customerSegmentChartInstance) {
+                    customerSegmentChartInstance.destroy();
+                    customerSegmentChartInstance = null;
+                }
+
+                const chartValues = tongKhach > 0
+                    ? [moiLe.so_khach, thuongXuyen.so_khach, vip.so_khach]
+                    : [1];
+                const chartLabels = tongKhach > 0
+                    ? ['Khách mới / Đặt lẻ (1 lượt)', 'Thường xuyên (2-4 lượt)', 'Khách VIP (≥ 5 lượt)']
+                    : ['Chưa có dữ liệu'];
+                const chartColors = tongKhach > 0
+                    ? ['#94a3b8', '#3b82f6', '#8b5cf6']
+                    : ['#e2e8f0'];
+
+                customerSegmentChartInstance = new Chart(canvasEl.getContext('2d'), {
+                    type: 'doughnut',
+                    data: {
+                        labels: chartLabels,
+                        datasets: [{
+                            data: chartValues,
+                            backgroundColor: chartColors,
+                            borderWidth: 2,
+                            borderColor: '#ffffff',
+                            hoverOffset: 6
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        cutout: '64%',
+                        onClick: (event, elements) => {
+                            if (tongKhach > 0 && elements.length > 0) {
+                                const segmentKeys = ['moi_le', 'thuong_xuyen', 'vip'];
+                                const clickedKey = segmentKeys[elements[0].index];
+                                if (clickedKey) openCustomerSegmentDetailModal(clickedKey);
+                            }
+                        },
+                        plugins: {
+                            legend: {
+                                position: 'bottom',
+                                labels: { boxWidth: 12, padding: 14, font: { size: 12, weight: '600' } }
+                            },
+                            tooltip: {
+                                enabled: tongKhach > 0,
+                                callbacks: {
+                                    label: function(ctx) {
+                                        const val = ctx.parsed || 0;
+                                        const pct = tongKhach > 0 ? ((val / tongKhach) * 100).toFixed(1) : 0;
+                                        return ` ${ctx.label}: ${val} khách (${pct}%)`;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+
+                const pctOf = (n) => tongKhach > 0 ? ((n / tongKhach) * 100).toFixed(1) : '0.0';
+                const rows = [
+                    { key: 'moi_le',       title: 'Khách mới / Đặt lẻ (1 lượt)',       color: '#64748b', bg: '#f8fafc', border: '#cbd5e1', item: moiLe },
+                    { key: 'thuong_xuyen', title: 'Khách thường xuyên (2 - 4 lượt)',   color: '#2563eb', bg: '#eff6ff', border: '#bfdbfe', item: thuongXuyen },
+                    { key: 'vip',          title: 'Khách VIP / Sân quen (≥ 5 lượt)',   color: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe', item: vip }
+                ];
+
+                breakdownEl.innerHTML = `
+                    <div onclick="openCustomerSegmentDetailModal('all')" title="Bấm để xem tất cả khách hàng trong tháng"
+                        style="display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; cursor: pointer; transition: 0.15s;"
+                        onmouseover="this.style.borderColor='#8b5cf6'" onmouseout="this.style.borderColor='#e2e8f0'">
+                        <div>
+                            <div style="font-size: 0.78rem; color: #64748b; font-weight: 600;">Tổng khách phát sinh đặt sân trong tháng</div>
+                            <div style="font-size: 1.25rem; font-weight: 800; color: #0f172a; margin-top: 2px;">${tongKhach.toLocaleString('vi-VN')} khách hàng</div>
+                        </div>
+                        <div style="text-align: right;">
+                            <div style="font-size: 0.78rem; color: #64748b; font-weight: 600;">Tỷ lệ khách quay lại (≥ 2 lượt)</div>
+                            <div style="font-size: 1.25rem; font-weight: 800; color: #7c3aed; margin-top: 2px;">${custData.ty_le_quay_lai || 0}%</div>
+                        </div>
+                    </div>
+                    ${rows.map(r => `
+                        <div onclick="openCustomerSegmentDetailModal('${r.key}')" title="Bấm để xem danh sách ${r.title}"
+                            style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 16px; background: ${r.bg}; border: 1px solid ${r.border}; border-left: 4px solid ${r.color}; border-radius: 8px; cursor: pointer; transition: transform 0.15s, box-shadow 0.15s;"
+                            onmouseover="this.style.transform='translateY(-2px)'; this.style.boxShadow='0 4px 10px rgba(15,23,42,0.08)';"
+                            onmouseout="this.style.transform='none'; this.style.boxShadow='none';">
+                            <div>
+                                <div style="font-weight: 700; color: #0f172a; font-size: 0.92rem;">
+                                    ${r.title} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size: 0.72rem; color: ${r.color}; margin-left: 4px;"></i>
+                                </div>
+                                <div style="font-size: 0.8rem; color: #64748b; margin-top: 2px;">
+                                    Tổng lượt đặt: <strong>${r.item.so_luot}</strong> &nbsp;|&nbsp;
+                                    Doanh thu thực thu: <strong style="color: #047857;">${Number(r.item.doanh_thu || 0).toLocaleString('vi-VN')}đ</strong>
+                                </div>
+                            </div>
+                            <div style="text-align: right;">
+                                <span style="font-size: 1.05rem; font-weight: 800; color: ${r.color};">${r.item.so_khach} khách</span>
+                                <span style="display: block; font-size: 0.78rem; font-weight: 600; color: #64748b;">(${pctOf(r.item.so_khach)}%)</span>
+                            </div>
+                        </div>
+                    `).join('')}
+                `;
+            }
+        }
+
     } catch (e) { 
         console.error('Lỗi load thống kê', e); 
     } finally {
@@ -6014,6 +6348,178 @@ async function updateDashboardStats(scope = 'all') {
     }
 }
 
+window.exportTimeSlotPerformancePDF = function() {
+    const tsData = latestTimeSlotPerformanceData;
+    if (!tsData || !Array.isArray(tsData.list) || tsData.list.length === 0) {
+        return showSystemModal('Chưa có dữ liệu', 'Không có dữ liệu hiệu suất khung giờ để xuất báo cáo!', 'error');
+    }
+
+    const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const exportedAt = `${pad(now.getHours())}:${pad(now.getMinutes())} - ${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`;
+    const [mm, yyyy] = String(tsData.thang_nam || '').split('-');
+    const kyThongKe = (mm && yyyy) ? `Tháng ${mm}/${yyyy}` : tsData.thang_nam;
+
+    let sumHT = 0, sumCoc = 0, sumKD = 0, sumHuy = 0, sumLuot = 0, sumDT = 0;
+
+    const rowsHtml = tsData.list.map((slot, idx) => {
+        sumHT += Number(slot.so_hoan_thanh || 0);
+        sumCoc += Number(slot.so_da_coc || 0);
+        sumKD += Number(slot.so_khong_den || 0);
+        sumHuy += Number(slot.so_da_huy || 0);
+        sumLuot += Number(slot.tong_luot_dat || 0);
+        sumDT += Number(slot.doanh_thu || 0);
+
+        return `
+            <tr>
+                <td style="text-align: center;">${idx + 1}</td>
+                <td style="font-weight: 700; text-align: center;">${slot.khung_gio}</td>
+                <td style="text-align: center; font-weight: 700; color: #1d4ed8;">${slot.tong_luot_dat}</td>
+                <td style="text-align: center; color: #047857;">${slot.so_hoan_thanh}</td>
+                <td style="text-align: center; color: #b45309;">${slot.so_da_coc}</td>
+                <td style="text-align: center; color: #dc2626;">${slot.so_khong_den}</td>
+                <td style="text-align: center; color: #64748b;">${slot.so_da_huy}</td>
+                <td style="text-align: center; font-weight: 700;">${slot.ty_le_lap_day}%</td>
+                <td style="text-align: right; font-weight: 700; color: #047857;">${Number(slot.doanh_thu || 0).toLocaleString('vi-VN')}đ</td>
+            </tr>
+        `;
+    }).join('');
+
+    const peakBookingStr = tsData.khung_gio_dong_nhat
+        ? `${tsData.khung_gio_dong_nhat.khung_gio} (${tsData.khung_gio_dong_nhat.tong_luot_dat} lượt)`
+        : 'Không có';
+    const peakRevStr = tsData.khung_gio_doanh_thu_nhat
+        ? `${tsData.khung_gio_doanh_thu_nhat.khung_gio} (${Number(tsData.khung_gio_doanh_thu_nhat.doanh_thu).toLocaleString('vi-VN')}đ)`
+        : 'Không có';
+
+    const printWin = window.open('', '_blank', 'width=1000,height=750');
+    if (!printWin) {
+        return showSystemModal('Trình duyệt chặn Popup', 'Vui lòng cho phép mở cửa sổ bật lên (Popup) để xuất báo cáo PDF!', 'error');
+    }
+
+    printWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="vi">
+        <head>
+            <meta charset="UTF-8">
+            <title>Báo cáo Hiệu suất Khung giờ - ${kyThongKe}</title>
+            <style>
+                body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 28px; font-size: 13px; }
+                .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0b5d3b; padding-bottom: 14px; margin-bottom: 18px; }
+                .brand { font-size: 20px; font-weight: 800; color: #0b5d3b; }
+                .title { text-align: center; margin: 16px 0; }
+                .title h1 { margin: 0 0 6px 0; font-size: 19px; text-transform: uppercase; color: #0f172a; }
+                .meta { text-align: center; color: #475569; font-size: 13px; margin-bottom: 18px; }
+                .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px; }
+                .kpi-box { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #f8fafc; }
+                .kpi-label { font-size: 11px; color: #64748b; text-transform: uppercase; font-weight: 600; }
+                .kpi-val { font-size: 14px; font-weight: 800; color: #0f172a; margin-top: 4px; }
+                table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+                th, td { border: 1px solid #cbd5e1; padding: 8px 10px; }
+                th { background: #f1f5f9; font-weight: 700; color: #1e293b; font-size: 12px; }
+                tfoot td { background: #ecfdf5; font-weight: 800; }
+                .footer { margin-top: 32px; display: flex; justify-content: space-between; font-size: 12px; color: #475569; }
+                .sign-box { text-align: center; width: 220px; }
+                @media print {
+                    body { margin: 12mm; }
+                    .no-print { display: none; }
+                }
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <div>
+                    <div class="brand">DN FOOTBALL</div>
+                    <div style="color: #64748b; font-size: 12px; margin-top: 2px;">Hệ thống Quản lý & Cho thuê Sân bóng đá trực tuyến</div>
+                </div>
+                <div style="text-align: right; font-size: 12px; color: #475569;">
+                    <div><strong>Người xuất:</strong> ${currentUser.HoTen || 'Quản trị viên'} (${currentUser.VaiTro || ''})</div>
+                    <div><strong>Thời gian xuất:</strong> ${exportedAt}</div>
+                </div>
+            </div>
+
+            <div class="title">
+                <h1>BÁO CÁO THỐNG KÊ HIỆU SUẤT CÁC KHUNG GIỜ</h1>
+                <div class="meta">
+                    Cơ sở: <strong>${tsData.ten_co_so}</strong> &nbsp;|&nbsp;
+                    Kỳ thống kê: <strong>${kyThongKe}</strong> &nbsp;|&nbsp;
+                    Số sân hoạt động: <strong>${tsData.so_san_hoat_dong || 0} sân</strong>
+                </div>
+            </div>
+
+            <div class="kpi-grid">
+                <div class="kpi-box">
+                    <div class="kpi-label">Khung giờ đông nhất</div>
+                    <div class="kpi-val" style="color: #b45309;">${peakBookingStr}</div>
+                </div>
+                <div class="kpi-box">
+                    <div class="kpi-label">Doanh thu cao nhất</div>
+                    <div class="kpi-val" style="color: #047857;">${peakRevStr}</div>
+                </div>
+                <div class="kpi-box">
+                    <div class="kpi-label">Tổng lượt đặt</div>
+                    <div class="kpi-val" style="color: #1d4ed8;">${sumLuot.toLocaleString('vi-VN')} lượt</div>
+                </div>
+                <div class="kpi-box">
+                    <div class="kpi-label">Tổng doanh thu thực thu</div>
+                    <div class="kpi-val" style="color: #15803d;">${sumDT.toLocaleString('vi-VN')}đ</div>
+                </div>
+            </div>
+
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width: 40px;">STT</th>
+                        <th>Khung giờ</th>
+                        <th>Tổng lượt đặt</th>
+                        <th>Hoàn thành</th>
+                        <th>Đã cọc</th>
+                        <th>Không đến</th>
+                        <th>Đã hủy</th>
+                        <th>Tỷ lệ lấp đầy</th>
+                        <th style="text-align: right;">Doanh thu thực thu</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rowsHtml}
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <td colspan="2" style="text-align: center;">TỔNG CỘNG</td>
+                        <td style="text-align: center; color: #1d4ed8;">${sumLuot}</td>
+                        <td style="text-align: center; color: #047857;">${sumHT}</td>
+                        <td style="text-align: center; color: #b45309;">${sumCoc}</td>
+                        <td style="text-align: center; color: #dc2626;">${sumKD}</td>
+                        <td style="text-align: center; color: #475569;">${sumHuy}</td>
+                        <td style="text-align: center;">--</td>
+                        <td style="text-align: right; color: #047857;">${sumDT.toLocaleString('vi-VN')}đ</td>
+                    </tr>
+                </tfoot>
+            </table>
+
+            <div class="footer">
+                <div>
+                    <em>Ghi chú: Tỷ lệ lấp đầy = Tổng lượt đặt (Hoàn thành + Đã cọc + Không đến) / (Số sân hoạt động × Số ngày trong tháng).<br>
+                    Doanh thu thực thu chỉ tính các trận đã chốt (Hoàn thành + Tiền cọc Không đến).</em>
+                </div>
+                <div class="sign-box">
+                    <div><strong>Người lập báo cáo</strong></div>
+                    <div style="font-style: italic; font-size: 11px; margin-bottom: 50px;">(Ký và ghi rõ họ tên)</div>
+                    <div><strong>${currentUser.HoTen || ''}</strong></div>
+                </div>
+            </div>
+
+            <script>
+                window.onload = function() {
+                    window.print();
+                };
+            </script>
+        </body>
+        </html>
+    `);
+    printWin.document.close();
+};
 
 // ======================================================
 // MODULE: ADMIN - CẤP TÀI KHOẢN (ADMIN)
@@ -14957,4 +15463,385 @@ window.exportInternalUsersListPDF = function() {
         </html>
     `);
     printWin.document.close();
+};
+
+// ======================================================
+// MODAL XEM CHI TIẾT KHÁCH HÀNG THEO PHÂN KHÚC
+// ======================================================
+let currentCustSegModalTab = 'all';
+let currentCustSegModalSearch = '';
+
+window.openCustomerSegmentDetailModal = function(defaultTab = 'all') {
+    if (!latestCustomerSegmentationData || !latestCustomerSegmentationData.segments) {
+        return showSystemModal('Chưa có dữ liệu', 'Dữ liệu phân khúc khách hàng đang được tải hoặc trống.', 'error');
+    }
+
+    currentCustSegModalTab = defaultTab;
+    currentCustSegModalSearch = '';
+
+    let modal = document.getElementById('cust-segment-detail-modal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'cust-segment-detail-modal';
+        modal.className = 'modal-overlay';
+        modal.style.cssText = 'display: none; z-index: 10000; align-items: center; justify-content: center;';
+        modal.onclick = function(e) {
+            if (e.target === modal) closeCustomerSegmentDetailModal();
+        };
+        document.body.appendChild(modal);
+    }
+
+    const data = latestCustomerSegmentationData;
+    const segs = data.segments;
+    const vipCount = segs.vip?.so_khach || 0;
+    const regCount = segs.thuong_xuyen?.so_khach || 0;
+    const newCount = segs.moi_le?.so_khach || 0;
+    const allCount = data.tong_khach || (vipCount + regCount + newCount);
+
+    modal.innerHTML = `
+        <div class="modal-content" style="max-width: 980px; width: 95%; padding: 0; border-radius: 14px; overflow: hidden; background: #fff; box-shadow: 0 20px 45px rgba(15, 23, 42, 0.22); display: flex; flex-direction: column; max-height: 90vh;">
+            <!-- Header -->
+            <div style="padding: 16px 22px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                <div>
+                    <h3 style="margin: 0; font-size: 1.15rem; font-weight: 800; color: #0f172a;">
+                        <i class="fa-solid fa-users-viewfinder" style="color: #8b5cf6; margin-right: 6px;"></i>
+                        Chi tiết Khách hàng theo Phân khúc (Tháng ${data.thang_nam})
+                    </h3>
+                    <div style="font-size: 0.82rem; color: #64748b; margin-top: 3px;">
+                        Cơ sở: <strong>${data.ten_co_so || 'Toàn hệ thống'}</strong> &bull; Tỷ lệ khách quay lại: <strong style="color: #047857;">${data.ty_le_quay_lai}%</strong>
+                    </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <button type="button" class="btn-outline-sm" style="background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; font-weight: 700; padding: 6px 12px;" onclick="exportCustomerSegmentationPDF()">
+                        <i class="fa-solid fa-file-pdf"></i> Xuất báo cáo PDF
+                    </button>
+                    <button type="button" onclick="closeCustomerSegmentDetailModal()" style="background: none; border: none; color: #64748b; font-size: 1.25rem; cursor: pointer; width: 32px; height: 32px; border-radius: 8px;">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Thanh Tab phân khúc + Ô tìm kiếm -->
+            <div style="padding: 14px 22px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; background: #ffffff;">
+                <div id="cust-seg-modal-tabs" style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <button type="button" data-tab="all" onclick="switchCustSegModalTab('all')" style="padding: 7px 14px; border-radius: 8px; font-size: 0.84rem; font-weight: 700; cursor: pointer;">
+                        Tất cả (${allCount})
+                    </button>
+                    <button type="button" data-tab="vip" onclick="switchCustSegModalTab('vip')" style="padding: 7px 14px; border-radius: 8px; font-size: 0.84rem; font-weight: 700; cursor: pointer;">
+                        <i class="fa-solid fa-crown"></i> VIP (${vipCount})
+                    </button>
+                    <button type="button" data-tab="thuong_xuyen" onclick="switchCustSegModalTab('thuong_xuyen')" style="padding: 7px 14px; border-radius: 8px; font-size: 0.84rem; font-weight: 700; cursor: pointer;">
+                        <i class="fa-solid fa-repeat"></i> Thường xuyên (${regCount})
+                    </button>
+                    <button type="button" data-tab="moi_le" onclick="switchCustSegModalTab('moi_le')" style="padding: 7px 14px; border-radius: 8px; font-size: 0.84rem; font-weight: 700; cursor: pointer;">
+                        <i class="fa-solid fa-user-plus"></i> Mới / Đặt lẻ (${newCount})
+                    </button>
+                </div>
+
+                <div style="position: relative; min-width: 240px; flex: 0 1 280px;">
+                    <i class="fa-solid fa-magnifying-glass" style="position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: #94a3b8; font-size: 0.85rem;"></i>
+                    <input type="text" id="cust-seg-modal-search" class="form-control" style="padding-left: 34px; height: 36px; font-size: 0.86rem;" placeholder="Tìm tên, SĐT, mã KH..." oninput="currentCustSegModalSearch=this.value.toLowerCase().trim(); renderCustomerSegmentModalTable();">
+                </div>
+            </div>
+
+            <!-- Bảng danh sách khách hàng -->
+            <div class="table-responsive" style="flex: 1; overflow-y: auto; max-height: 58vh;">
+                <table class="admin-table" style="margin: 0; width: 100%;">
+                    <thead style="position: sticky; top: 0; z-index: 5; background: #f8fafc;">
+                        <tr>
+                            <th style="text-align: center; width: 55px;">STT</th>
+                            <th>Khách hàng</th>
+                            <th>Liên hệ</th>
+                            <th style="text-align: center;">Phân khúc</th>
+                            <th style="text-align: center;">Số lượt trong tháng</th>
+                            <th style="text-align: right;">Doanh thu thực thu</th>
+                            <th style="text-align: center;">Hồ sơ</th>
+                        </tr>
+                    </thead>
+                    <tbody id="cust-seg-modal-tbody"></tbody>
+                </table>
+            </div>
+        </div>
+    `;
+
+    modal.style.display = 'flex';
+    updateCustSegModalTabStyles();
+    renderCustomerSegmentModalTable();
+};
+
+window.closeCustomerSegmentDetailModal = function() {
+    const modal = document.getElementById('cust-segment-detail-modal');
+    if (modal) modal.style.display = 'none';
+};
+
+window.switchCustSegModalTab = function(tabKey) {
+    currentCustSegModalTab = tabKey;
+    updateCustSegModalTabStyles();
+    renderCustomerSegmentModalTable();
+};
+
+function updateCustSegModalTabStyles() {
+    const palette = {
+        all:          { activeBg: '#0f172a', activeColor: '#fff', border: '#cbd5e1', bg: '#f8fafc', color: '#334155' },
+        vip:          { activeBg: '#7c3aed', activeColor: '#fff', border: '#ddd6fe', bg: '#f5f3ff', color: '#6d28d9' },
+        thuong_xuyen: { activeBg: '#2563eb', activeColor: '#fff', border: '#bfdbfe', bg: '#eff6ff', color: '#1d4ed8' },
+        moi_le:       { activeBg: '#059669', activeColor: '#fff', border: '#a7f3d0', bg: '#ecfdf5', color: '#047857' }
+    };
+
+    document.querySelectorAll('#cust-seg-modal-tabs button').forEach(btn => {
+        const key = btn.getAttribute('data-tab');
+        const p = palette[key] || palette.all;
+        if (key === currentCustSegModalTab) {
+            btn.style.background = p.activeBg;
+            btn.style.color = p.activeColor;
+            btn.style.border = `1px solid ${p.activeBg}`;
+        } else {
+            btn.style.background = p.bg;
+            btn.style.color = p.color;
+            btn.style.border = `1px solid ${p.border}`;
+        }
+    });
+}
+
+function renderCustomerSegmentModalTable() {
+    const tbody = document.getElementById('cust-seg-modal-tbody');
+    if (!tbody || !latestCustomerSegmentationData) return;
+
+    const segs = latestCustomerSegmentationData.segments || {};
+    let list = [];
+
+    if (currentCustSegModalTab === 'all') {
+        list = [
+            ...(segs.vip?.customers || []),
+            ...(segs.thuong_xuyen?.customers || []),
+            ...(segs.moi_le?.customers || [])
+        ];
+    } else {
+        list = [...(segs[currentCustSegModalTab]?.customers || [])];
+    }
+
+    if (currentCustSegModalSearch) {
+        list = list.filter(c =>
+            String(c.ho_ten || '').toLowerCase().includes(currentCustSegModalSearch) ||
+            String(c.so_dien_thoai || '').toLowerCase().includes(currentCustSegModalSearch) ||
+            String(c.email || '').toLowerCase().includes(currentCustSegModalSearch) ||
+            String(c.ma_nguoi_dung || '').toLowerCase().includes(currentCustSegModalSearch)
+        );
+    }
+
+    if (list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 36px; color: #64748b;">Không có khách hàng nào trong phân khúc này.</td></tr>`;
+        return;
+    }
+
+    const badgeMap = {
+        vip:          `<span style="padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: #f5f3ff; color: #6d28d9; border: 1px solid #ddd6fe; white-space: nowrap;"><i class="fa-solid fa-crown"></i> Khách VIP</span>`,
+        thuong_xuyen: `<span style="padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; white-space: nowrap;"><i class="fa-solid fa-repeat"></i> Thường xuyên</span>`,
+        moi_le:       `<span style="padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; white-space: nowrap;"><i class="fa-solid fa-user-plus"></i> Mới / Đặt lẻ</span>`
+    };
+
+    tbody.innerHTML = list.map((c, idx) => `
+        <tr>
+            <td style="text-align: center; font-weight: 700; color: #64748b;">${idx + 1}</td>
+            <td style="white-space: nowrap;">
+                <strong style="color: #0f172a;">${c.ho_ten}</strong><br>
+                <span style="font-size: 0.78rem; font-family: monospace; color: #64748b;">Mã: ${c.ma_nguoi_dung}</span>
+            </td>
+            <td style="white-space: nowrap;">
+                <div style="font-size: 0.86rem; color: #334155;"><i class="fa-solid fa-phone" style="color: #94a3b8; width: 15px;"></i> ${c.so_dien_thoai}</div>
+                <div style="font-size: 0.78rem; color: #64748b;"><i class="fa-solid fa-envelope" style="color: #94a3b8; width: 15px;"></i> ${c.email}</div>
+            </td>
+            <td style="text-align: center;">${badgeMap[c.phan_khuc] || ''}</td>
+            <td style="text-align: center; white-space: nowrap;">
+                <strong style="font-size: 1rem; color: #0f172a;">${c.so_luot} lượt</strong><br>
+                <span style="font-size: 0.76rem; color: #64748b;">${c.so_hoan_thanh} HT &bull; ${c.so_da_coc} đã cọc</span>
+            </td>
+            <td style="text-align: right; white-space: nowrap;">
+                <strong style="color: #047857; font-size: 0.96rem;">${Number(c.doanh_thu || 0).toLocaleString('vi-VN')}đ</strong>
+            </td>
+            <td style="text-align: center; white-space: nowrap;">
+                <button type="button" class="btn-outline-sm" style="padding: 5px 10px; font-size: 0.8rem;" onclick="closeCustomerSegmentDetailModal(); renderChiTietKhachHang('${c.ma_nguoi_dung}');">
+                    <i class="fa-solid fa-eye"></i> Xem hồ sơ
+                </button>
+            </td>
+        </tr>
+    `).join('');
+}
+
+// ======================================================
+// XUẤT BÁO CÁO PDF THỐNG KÊ PHÂN KHÚC KHÁCH HÀNG
+// ======================================================
+window.exportCustomerSegmentationPDF = function() {
+    if (!latestCustomerSegmentationData || !latestCustomerSegmentationData.segments) {
+        return showSystemModal('Chưa có dữ liệu', 'Chưa có dữ liệu phân khúc khách hàng để xuất báo cáo.', 'error');
+    }
+
+    const user = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
+    const data = latestCustomerSegmentationData;
+    const segs = data.segments;
+    const orderedKeys = ['vip', 'thuong_xuyen', 'moi_le'];
+
+    const tongKhach = Number(data.tong_khach || 0);
+    const tongLuotAll = orderedKeys.reduce((s, k) => s + Number(segs[k]?.so_luot || 0), 0);
+    const tongDoanhThuAll = orderedKeys.reduce((s, k) => s + Number(segs[k]?.doanh_thu || 0), 0);
+
+    // 1. Bảng tổng hợp 3 phân khúc
+    const summaryRowsHtml = orderedKeys.map(k => {
+        const s = segs[k] || { label: k, so_khach: 0, so_luot: 0, doanh_thu: 0 };
+        const pct = tongKhach > 0 ? ((s.so_khach / tongKhach) * 100).toFixed(1) : '0.0';
+        return `
+            <tr>
+                <td><strong>${s.label}</strong></td>
+                <td style="text-align: center;">${s.so_khach}</td>
+                <td style="text-align: center;">${pct}%</td>
+                <td style="text-align: center;">${s.so_luot}</td>
+                <td style="text-align: right; font-weight: 700;">${Number(s.doanh_thu || 0).toLocaleString('vi-VN')}đ</td>
+            </tr>
+        `;
+    }).join('');
+
+    // 2. Bảng chi tiết khách hàng theo từng phân khúc
+    const detailSectionsHtml = orderedKeys.map(k => {
+        const s = segs[k] || { label: k, customers: [] };
+        const customers = s.customers || [];
+
+        const rows = customers.length > 0
+            ? customers.map((c, i) => `
+                <tr>
+                    <td style="text-align: center;">${i + 1}</td>
+                    <td style="font-family: monospace;">${c.ma_nguoi_dung}</td>
+                    <td><strong>${c.ho_ten}</strong></td>
+                    <td>${c.so_dien_thoai}</td>
+                    <td>${c.email}</td>
+                    <td style="text-align: center;"><strong>${c.so_luot}</strong> (${c.so_hoan_thanh} HT / ${c.so_da_coc} cọc)</td>
+                    <td style="text-align: right; font-weight: 700;">${Number(c.doanh_thu || 0).toLocaleString('vi-VN')}đ</td>
+                </tr>
+            `).join('')
+            : `<tr><td colspan="7" style="text-align: center; color: #64748b; font-style: italic;">Không có khách hàng nào thuộc phân khúc này trong tháng.</td></tr>`;
+
+        return `
+            <h3 style="margin: 22px 0 8px 0; font-size: 14px; color: #0f172a; border-left: 4px solid #6d28d9; padding-left: 8px;">
+                ${s.label} — ${customers.length} khách hàng
+            </h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width: 40px; text-align: center;">STT</th>
+                        <th style="width: 90px;">Mã KH</th>
+                        <th>Họ và tên</th>
+                        <th style="width: 105px;">Số điện thoại</th>
+                        <th>Email</th>
+                        <th style="width: 135px; text-align: center;">Số lượt đặt</th>
+                        <th style="width: 120px; text-align: right;">Doanh thu thực thu</th>
+                    </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+    }).join('');
+
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const ngayXuat = `${pad(now.getHours())}:${pad(now.getMinutes())} - ${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`;
+
+    const win = window.open('', '_blank', 'width=1024,height=780');
+    if (!win) {
+        return showSystemModal('Trình duyệt chặn Pop-up', 'Vui lòng cho phép mở cửa sổ bật lên (Pop-up) để xuất báo cáo PDF.', 'error');
+    }
+
+    win.document.write(`
+        <!DOCTYPE html>
+        <html lang="vi">
+        <head>
+            <meta charset="UTF-8">
+            <title>Báo cáo Phân khúc Khách hàng - Tháng ${data.thang_nam}</title>
+            <style>
+                body { font-family: Arial, sans-serif; color: #0f172a; margin: 24px; font-size: 12.5px; }
+                .header { display: flex; justify-content: space-between; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 18px; }
+                .title { font-size: 18px; font-weight: 800; text-transform: uppercase; margin: 0 0 4px 0; color: #0b5d3b; }
+                .meta { font-size: 12px; color: #334155; line-height: 1.6; }
+                .kpi-row { display: flex; gap: 12px; margin-bottom: 18px; }
+                .kpi-box { flex: 1; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 14px; background: #f8fafc; }
+                .kpi-label { font-size: 11px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+                .kpi-val { font-size: 16px; font-weight: 800; margin-top: 4px; color: #0f172a; }
+                table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+                th, td { border: 1px solid #cbd5e1; padding: 7px 9px; font-size: 12px; }
+                th { background: #f1f5f9; font-weight: 700; text-align: left; }
+                tfoot td { background: #f8fafc; font-weight: 800; }
+                @media print {
+                    body { margin: 12px; }
+                    .no-print { display: none; }
+                }
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <div>
+                    <div class="title">BÁO CÁO PHÂN KHÚC KHÁCH HÀNG</div>
+                    <div class="meta">
+                        Hệ thống quản lý sân bóng <strong>DN FOOTBALL</strong><br>
+                        Phạm vi cơ sở: <strong>${data.ten_co_so || 'Toàn hệ thống'}</strong><br>
+                        Kỳ thống kê: <strong>Tháng ${data.thang_nam}</strong>
+                    </div>
+                </div>
+                <div class="meta" style="text-align: right;">
+                    Người xuất: <strong>${user.HoTen || 'Quản trị viên'}</strong><br>
+                    Thời gian xuất: <strong>${ngayXuat}</strong>
+                </div>
+            </div>
+
+            <div class="kpi-row">
+                <div class="kpi-box">
+                    <div class="kpi-label">Tổng khách hàng phát sinh</div>
+                    <div class="kpi-val">${tongKhach} khách</div>
+                </div>
+                <div class="kpi-box">
+                    <div class="kpi-label">Tỷ lệ khách quay lại</div>
+                    <div class="kpi-val" style="color: #047857;">${data.ty_le_quay_lai}%</div>
+                </div>
+                <div class="kpi-box">
+                    <div class="kpi-label">Tổng lượt đặt sân</div>
+                    <div class="kpi-val">${tongLuotAll} lượt</div>
+                </div>
+                <div class="kpi-box">
+                    <div class="kpi-label">Tổng doanh thu thực thu</div>
+                    <div class="kpi-val" style="color: #0b5d3b;">${tongDoanhThuAll.toLocaleString('vi-VN')}đ</div>
+                </div>
+            </div>
+
+            <h3 style="margin: 12px 0 8px 0; font-size: 14px;">I. Tổng hợp theo Phân khúc</h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Phân khúc khách hàng</th>
+                        <th style="text-align: center;">Số lượng khách</th>
+                        <th style="text-align: center;">Tỷ trọng (%)</th>
+                        <th style="text-align: center;">Tổng lượt đặt</th>
+                        <th style="text-align: right;">Doanh thu thực thu</th>
+                    </tr>
+                </thead>
+                <tbody>${summaryRowsHtml}</tbody>
+                <tfoot>
+                    <tr>
+                        <td>TỔNG CỘNG</td>
+                        <td style="text-align: center;">${tongKhach}</td>
+                        <td style="text-align: center;">100%</td>
+                        <td style="text-align: center;">${tongLuotAll}</td>
+                        <td style="text-align: right;">${tongDoanhThuAll.toLocaleString('vi-VN')}đ</td>
+                    </tr>
+                </tfoot>
+            </table>
+
+            <h3 style="margin: 20px 0 6px 0; font-size: 14px;">II. Danh sách chi tiết Khách hàng theo từng Phân khúc</h3>
+            ${detailSectionsHtml}
+
+            <script>
+                window.onload = function() {
+                    window.print();
+                };
+            </script>
+        </body>
+        </html>
+    `);
+    win.document.close();
 };
