@@ -13617,6 +13617,7 @@ let adminTxTypeFilter = 'All';
 let adminTxFlowFilter = 'All';
 let adminTxDateFilter = '';
 let adminTxPage = 1;
+let latestFilteredGiaoDich = [];
 const ITEMS_PER_ADMIN_TX_PAGE = 8;
 
 window.renderQuanLyGiaoDichAdmin = async function() {
@@ -13642,9 +13643,16 @@ window.renderQuanLyGiaoDichAdmin = async function() {
                 <h1 class="page-title">Lịch sử Giao dịch Toàn hệ thống</h1>
                 <p class="text-muted">Đối soát toàn bộ dòng tiền nạp ví VNPay, trừ tiền đặt cọc sân, hoàn tiền hủy sân và rút tiền của khách hàng.</p>
             </div>
-            <button type="button" class="btn-outline-sm" style="padding: 9px 16px; font-weight: 700;" onclick="loadAdminTransactionsData()">
-                <i class="fa-solid fa-rotate-right"></i> Làm mới dữ liệu
-            </button>
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <button type="button" class="btn-outline-sm" style="height: 40px; padding: 0 16px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px;" onclick="loadAdminTransactionsData()">
+                    <i class="fa-solid fa-rotate-right"></i> Làm mới dữ liệu
+                </button>
+                <button type="button" id="btn-print-statement" class="btn-outline-sm"
+                    style="height: 40px; padding: 0 16px; background: #eff6ff; color: #1d4ed8; border-color: #93c5fd; border-radius: 9px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; cursor: pointer;"
+                    onclick="printGiaoDichStatementPDF()">
+                    <i class="fa-solid fa-print"></i> In sao kê
+                </button>
+            </div>
         </div>
 
         <!-- 3 THẺ TỔNG HỢP DÒNG TIỀN -->
@@ -13774,6 +13782,9 @@ window.applyAdminTxFilters = function() {
         return matchFlow && matchType && matchDate && matchSearch;
     });
 
+    // Lưu toàn bộ dữ liệu khớp bộ lọc (chưa cắt phân trang) để In sao kê
+    latestFilteredGiaoDich = [...filtered];
+
     const totalIn = filtered.filter(t => t.DongTien === 'Cong').reduce((s, t) => s + Number(t.SoTien || 0), 0);
     const totalOut = filtered.filter(t => t.DongTien === 'Tru').reduce((s, t) => s + Number(t.SoTien || 0), 0);
 
@@ -13882,6 +13893,214 @@ function renderAdminTxPagination(totalPages) {
     html += `<button class="btn-outline-sm" ${adminTxPage === totalPages ? 'disabled style="opacity:0.5; cursor:not-allowed;"' : ''} onclick="adminTxPage++; applyAdminTxFilters()"><i class="fa-solid fa-chevron-right"></i></button>`;
     div.innerHTML = html;
 }
+
+window.printGiaoDichStatementPDF = function() {
+    if (!Array.isArray(latestFilteredGiaoDich) || latestFilteredGiaoDich.length === 0) {
+        return showSystemModal(
+            'Không có dữ liệu',
+            'Hiện không có giao dịch nào phù hợp với bộ lọc/tìm kiếm để in sao kê!',
+            'error'
+        );
+    }
+
+    const currentUser = JSON.parse(sessionStorage.getItem('dn_football_user') || '{}');
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const exportedAt = `${pad(now.getHours())}:${pad(now.getMinutes())} - ${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`;
+
+    // Map nhãn bộ lọc khớp 100% với state hiện tại
+    const flowLabelMap = {
+        'All': 'Tất cả (+/-)',
+        'Cong': 'Cộng tiền (+)',
+        'Tru': 'Trừ tiền (-)'
+    };
+    const typeLabelMap = {
+        'All': 'Tất cả loại',
+        'NapTien': 'Nạp tiền Ví',
+        'DatSan': 'Đặt cọc sân',
+        'HoanTienHuySan': 'Hoàn cọc hủy sân',
+        'HoanTienHuyGap': 'Hoàn cọc hủy gấp',
+        'RutTien': 'Rút tiền'
+    };
+
+    const searchVal = adminTxSearch ? `"${adminTxSearch}"` : 'Không có';
+    const dateVal = adminTxDateFilter
+        ? adminTxDateFilter.split('-').reverse().join('/')
+        : 'Tất cả các ngày';
+    const flowText = flowLabelMap[adminTxFlowFilter] || adminTxFlowFilter;
+    const typeText = typeLabelMap[adminTxTypeFilter] || adminTxTypeFilter;
+
+    let totalIn = 0;
+    let totalOut = 0;
+
+    const rowsHtml = latestFilteredGiaoDich.map((item, idx) => {
+        const isCong = (item.DongTien === 'Cong');
+        const amount = Number(item.SoTien || 0);
+        if (isCong) totalIn += amount;
+        else totalOut += amount;
+
+        const sign = isCong ? '+' : '-';
+        const color = isCong ? '#047857' : '#b91c1c';
+
+        let dateStr = 'N/A';
+        if (item.NgayTao) {
+            const d = new Date(item.NgayTao);
+            dateStr = `${pad(d.getHours())}:${pad(d.getMinutes())} - ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+        }
+
+        const maGD = `#${item.MaGiaoDich || item.ID || ''}`;
+        const nguoiGD = item.nguoi_dung?.HoTen || 'Khách hàng';
+        const sdtGD = item.nguoi_dung?.SoDienThoai || '';
+        const loaiGD = typeLabelMap[item.LoaiGiaoDich] || item.LoaiGiaoDich || '';
+        const nvXuLy = item.nhan_vien_xu_ly || item.nhanVienXuLy;
+        const nvNote = nvXuLy ? `<div style="font-size: 10.5px; color: #64748b; margin-top: 2px;">Xử lý bởi: ${nvXuLy.HoTen}</div>` : '';
+
+        return `
+            <tr>
+                <td style="text-align: center;">${idx + 1}</td>
+                <td style="font-family: monospace; font-weight: 700; text-align: center; white-space: nowrap;">${maGD}</td>
+                <td>
+                    <strong>${nguoiGD}</strong>
+                    ${sdtGD ? `<div style="font-size: 11px; color: #64748b;">${sdtGD}</div>` : ''}
+                </td>
+                <td style="white-space: nowrap;">${loaiGD}</td>
+                <td>
+                    <div>${item.NoiDung || ''}</div>
+                    ${nvNote}
+                </td>
+                <td style="text-align: right; font-weight: 700; color: ${color}; white-space: nowrap;">
+                    ${sign}${amount.toLocaleString('vi-VN')}đ
+                </td>
+                <td style="text-align: right; white-space: nowrap;">
+                    ${Number(item.SoDuSau || 0).toLocaleString('vi-VN')}đ
+                </td>
+                <td style="text-align: center; white-space: nowrap; font-size: 11.5px;">${dateStr}</td>
+            </tr>
+        `;
+    }).join('');
+
+    const netBalance = totalIn - totalOut;
+
+    const printWin = window.open('', '_blank', 'width=1100,height=780');
+    if (!printWin) {
+        return showSystemModal(
+            'Trình duyệt chặn Popup',
+            'Vui lòng cho phép mở cửa sổ bật lên (Popup) để in sao kê!',
+            'error'
+        );
+    }
+
+    printWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="vi">
+        <head>
+            <meta charset="UTF-8">
+            <title>Sao kê Giao dịch - DN FOOTBALL</title>
+            <style>
+                body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 24px; font-size: 12px; }
+                .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0b5d3b; padding-bottom: 12px; margin-bottom: 16px; }
+                .brand { font-size: 20px; font-weight: 800; color: #0b5d3b; }
+                .title { text-align: center; margin: 14px 0 16px 0; }
+                .title h1 { margin: 0 0 6px 0; font-size: 19px; text-transform: uppercase; color: #0f172a; }
+                .filter-box { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: #334155; }
+                .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
+                .kpi-box { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #ffffff; }
+                .kpi-label { font-size: 10.5px; color: #64748b; text-transform: uppercase; font-weight: 600; }
+                .kpi-val { font-size: 14px; font-weight: 800; margin-top: 4px; }
+                table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+                th, td { border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: middle; }
+                th { background: #f1f5f9; font-weight: 700; color: #1e293b; font-size: 11.5px; }
+                .footer { margin-top: 28px; display: flex; justify-content: space-between; font-size: 12px; color: #475569; }
+                .sign-box { text-align: center; width: 220px; }
+                @media print {
+                    body { margin: 10mm; }
+                }
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <div>
+                    <div class="brand">DN FOOTBALL</div>
+                    <div style="color: #64748b; font-size: 12px; margin-top: 2px;">Hệ thống Quản lý & Cho thuê Sân bóng đá trực tuyến</div>
+                </div>
+                <div style="text-align: right; font-size: 12px; color: #475569;">
+                    <div><strong>Người xuất:</strong> ${currentUser.HoTen || 'Admin'} (${currentUser.VaiTro || ''})</div>
+                    <div><strong>Thời gian in:</strong> ${exportedAt}</div>
+                </div>
+            </div>
+
+            <div class="title">
+                <h1>SAO KÊ LỊCH SỬ GIAO DỊCH TOÀN HỆ THỐNG</h1>
+            </div>
+
+            <div class="filter-box">
+                <div><strong>Từ khóa:</strong> ${searchVal}</div>
+                <div><strong>Ngày GD:</strong> ${dateVal}</div>
+                <div><strong>Dòng tiền:</strong> ${flowText}</div>
+                <div><strong>Loại GD:</strong> ${typeText}</div>
+                <div><strong>Số bản ghi:</strong> ${latestFilteredGiaoDich.length} giao dịch</div>
+            </div>
+
+            <div class="kpi-grid">
+                <div class="kpi-box">
+                    <div class="kpi-label">Số lượng giao dịch</div>
+                    <div class="kpi-val" style="color: #1d4ed8;">${latestFilteredGiaoDich.length} GD</div>
+                </div>
+                <div class="kpi-box">
+                    <div class="kpi-label">Tổng tiền cộng (+)</div>
+                    <div class="kpi-val" style="color: #047857;">+${totalIn.toLocaleString('vi-VN')}đ</div>
+                </div>
+                <div class="kpi-box">
+                    <div class="kpi-label">Tổng tiền trừ (-)</div>
+                    <div class="kpi-val" style="color: #b91c1c;">-${totalOut.toLocaleString('vi-VN')}đ</div>
+                </div>
+                <div class="kpi-box">
+                    <div class="kpi-label">Chênh lệch ròng</div>
+                    <div class="kpi-val" style="color: ${netBalance >= 0 ? '#047857' : '#b91c1c'};">
+                        ${netBalance >= 0 ? '+' : ''}${netBalance.toLocaleString('vi-VN')}đ
+                    </div>
+                </div>
+            </div>
+
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width: 34px;">STT</th>
+                        <th style="width: 82px;">Mã GD</th>
+                        <th>Khách hàng</th>
+                        <th>Loại GD</th>
+                        <th>Nội dung chi tiết</th>
+                        <th style="text-align: right;">Biến động</th>
+                        <th style="text-align: right;">Số dư sau GD</th>
+                        <th style="width: 118px;">Thời gian</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${rowsHtml}
+                </tbody>
+            </table>
+
+            <div class="footer">
+                <div>
+                    <em>Ghi chú: Bản sao kê được trích xuất tự động từ hệ thống DN FOOTBALL theo đúng bộ lọc hiện hành.</em>
+                </div>
+                <div class="sign-box">
+                    <div><strong>Người lập sao kê</strong></div>
+                    <div style="font-style: italic; font-size: 11px; margin-bottom: 50px;">(Ký và ghi rõ họ tên)</div>
+                    <div><strong>${currentUser.HoTen || ''}</strong></div>
+                </div>
+            </div>
+
+            <script>
+                window.onload = function() {
+                    window.print();
+                };
+            </script>
+        </body>
+        </html>
+    `);
+    printWin.document.close();
+};
 
 // ======================================================
 // MODULE: CẢNH BÁO SỰ CỐ TRÊN DASHBOARD & TẶNG VOUCHER ĐỀN BÙ (QUẢN LÝ SÂN)
